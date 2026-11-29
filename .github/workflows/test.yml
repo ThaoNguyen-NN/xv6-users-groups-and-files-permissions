@@ -1,4 +1,3 @@
-
 on: [push, pull_request]
 
 jobs:
@@ -11,6 +10,7 @@ jobs:
       - run: make kernel/kernel fs.img
       - run: make test
 
+  macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
