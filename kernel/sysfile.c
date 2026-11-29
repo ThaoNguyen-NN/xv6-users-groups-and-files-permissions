@@ -455,7 +455,10 @@ sys_open(void)
   f->writable = (omode & O_WRONLY) || (omode & O_RDWR);
 
   if ((omode & O_TRUNC) && ip->type == T_FILE) {
-    itrunc(ip);
+    if (myproc()->uid !=
+        0) //khi người dùng không phải root cắt ngắn tệp sẽ xóa bit setuid
+      ip->mode &= ~04000;
+    itrunc(ip); //gọi iupdate() lưu inode, gồm mode
   }
 
   iunlock(ip);
@@ -653,6 +656,7 @@ sys_chown(void)
   ilock(ip);
   ip->uid = uid;
   ip->gid = gid;
+  ip->mode &= ~04000; //chủ mới không kế thừa bit setuid của chủ cũ
   iupdate(ip);
   iunlockput(ip);
   end_op();
