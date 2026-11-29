@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-
-#
 # python script that tests xv6 without having to boot it and type to its shell
 #
 # ./test-xv6.py usertests  (runs usertests)
@@ -53,14 +51,14 @@ class QEMU(object):
             f.write(self.output)
             f.close()
       except OSError as e:
-        print("Provided a bad results path. Error:", e)     
-        
+        print("Provided a bad results path. Error:", e)
+
     def cmd(self, c):
         if isinstance(c, str):
             c = c.encode('utf-8')
         self.proc.stdin.write(c)
         self.proc.stdin.flush()
-        
+
     def crash(self):
         ps = run(['ps', '-opid', '--no-headers', '--ppid', str(self.proc.pid)], stdout=subprocess.PIPE, encoding='utf8')
         kids = [int(line) for line in ps.stdout.splitlines()]
@@ -78,7 +76,7 @@ class QEMU(object):
         self.cmd("root123\n")
 
         self.monitor(r'\$ ', timeout=10)
-    
+
     @classmethod
     def start_shell(cls, reset=False):
         q = cls(reset)
@@ -104,6 +102,8 @@ class QEMU(object):
 
     def error(self, *regexps):
         print("FAIL: match failed", regexps)
+        print("--- last lines of output ---")
+        print("\n".join(self.lines()[-15:]))
         self.save_output()
         self.stop()
         sys.exit(1)
@@ -142,6 +142,39 @@ class QEMU(object):
                 self.progress(progress)
             if self.match(*regexps, exit=False):
                 return
+
+    def count(self, regexp):
+        self.read()
+        return sum(1 for line in self.lines() if re.match(regexp, line))
+
+    def expect_new(self, regexp, since, timeout=10):
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            time.sleep(0.5)
+            if self.count(regexp) > since:
+                return
+        self.error(regexp)
+
+# Send a line and wait for a NEW output line matching regexp.
+def send(q, command, regexp, timeout=10):
+    n = q.count(regexp)
+    q.cmd(command)
+    q.expect_new(regexp, n, timeout)
+
+
+# Send ONE shell command and wait for the shell's next prompt.
+def shell_cmd(q, command, timeout=10):
+    n = q.count(r'\$ ')
+    q.cmd(command)
+    q.expect_new(r'\$ ', n, timeout)
+
+
+# Run a shell command and require a NEW output line matching regexp.
+def step(q, command, regexp, timeout=10):
+    n = q.count(regexp)
+    shell_cmd(q, command, timeout)
+    if q.count(regexp) <= n:
+        q.error(regexp)
 
 def crash_log():
     q = QEMU.start_shell(True)
@@ -192,7 +225,7 @@ def test_log():
         print("log attempt ", i+1)
     print("FAIL")
     sys.exit(1)
-    
+
 def test_forphan():
     print("Test recovery of an orphaned file")
     forphan()
@@ -259,6 +292,72 @@ def test_negtest():
     q = QEMU.start_shell(True)
     q.cmd("negtest\n")
     q.monitor("^negtest: ALL PASSED", timeout=60)
+    q.stop()
+
+def test_createtest():
+    q = QEMU.start_shell(True)
+    q.cmd("createtest\n")
+    q.monitor("^createtest: ALL PASSED", timeout=30)
+    q.stop()
+
+def test_ugp23test():
+    q = QEMU.start_shell(True)
+    q.cmd("ugp23test\n")
+    q.monitor("^UGP-23: ALL TESTS PASSED", timeout=30)
+    q.stop()
+
+def test_ugp36test():
+    q = QEMU.start_shell(True)
+    q.cmd("ugp36test\n")
+    q.monitor("^UGP-36: ALL TESTS PASSED", timeout=30)
+    q.stop()
+
+# login: wrong password is refused, then the right one gives alice's shell.
+def test_login():
+    q = QEMU(True)
+    q.monitor(r'login:', timeout=30)
+    logins = q.count(r'login:')
+    send(q, "alice\n", r'Password:')
+    send(q, "wrongpassword\n", r'Login incorrect')
+    q.expect_new(r'login:', logins)
+    send(q, "alice\n", r'Password:')
+    send(q, "alice123\n", r'\$ ')
+    step(q, "whoami\n", r'^alice \(uid=1000 gid=100\)')
+    q.stop()
+
+# su: root needs no password, a normal user needs the target's password.
+def test_su():
+    q = QEMU.start_shell(True)
+
+    shell_cmd(q, "su alice\n")
+    step(q, "whoami\n", r'^alice \(uid=1000 gid=100\)')
+    step(q, "id\n", r'^uid=1000 gid=100 ruid=1000')
+
+    # Bob cần nhập mật khẩu
+    send(q, "su bob\n", r'Password:')
+    send(q, "bob123\n", r'\$ ')
+    step(q, "whoami\n", r'^bob \(uid=1002 gid=200\)')
+
+    # Carol cần nhập mật khẩu, từ chối mật khẩu sai
+    send(q, "su carol\n", r'Password:')
+    step(q, "wrongpassword\n",  r'^su: Authentication failed')
+    step(q, "whoami\n", r'^bob \(uid=1002 gid=200\)')
+    q.stop()
+
+# chmod and chown commands: root can change a file, another user cannot.
+def test_chmod_chown():
+    q = QEMU.start_shell(True)
+    shell_cmd(q, "echo hello > /cmtest\n")
+    shell_cmd(q, "chmod 600 /cmtest\n")
+    step(q, "ls /cmtest\n", r'^cmtest +rw------- uid=0 gid=0')
+    shell_cmd(q, "chown bob /cmtest\n")
+    step(q, "ls /cmtest\n", r'^cmtest +rw------- uid=1002 gid=200')
+    shell_cmd(q, "su alice\n")
+    step(q, "chmod 777 /cmtest\n", r'^chmod: cannot change /cmtest')
+    step(q, "chown alice /cmtest\n", r'^chown: cannot change /cmtest')
+    shell_cmd(q, "exit\n")
+    step(q, "ls /cmtest\n", r'^cmtest +rw------- uid=1002 gid=200')
+    shell_cmd(q, "rm /cmtest\n")
     q.stop()
 
 def test_persistence():
