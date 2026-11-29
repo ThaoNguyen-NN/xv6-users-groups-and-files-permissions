@@ -247,6 +247,12 @@ def test_accesstest():
     q.monitor("^ALL TESTS PASSED", timeout=30)
     q.stop()
 
+def test_negtest():
+    q = QEMU.start_shell(True)
+    q.cmd("negtest\n")
+    q.monitor("^negtest: ALL PASSED", timeout=60)
+    q.stop()
+
 def test_persistence():
     print("Test filesystem metadata persistence after reboot")
 
