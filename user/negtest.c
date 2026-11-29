@@ -337,7 +337,7 @@ main(int argc, char *argv[])
         (getmode("/negtest.t") & SUID) == 0);
 
   // ---- exec: permission and setuid owner ----
-  check("copy an ELF file", copyfile("/negtest", "/negtest.bin") == 0);
+  check("copy an ELF file", copyfile("/bin/negtest", "/negtest.bin") == 0);
   check("write non-ELF file",
         mkfile("/negtest.txt", "hello", 1002, 200, 04755) == 0);
 
