@@ -1,100 +1,137 @@
-# UGP-41 – Thiết kế lưu trữ mật khẩu
+# UGP-41 – Thiết kế mật khẩu băm
 
-## 1. Tổng quan
+## 1. Mục tiêu
 
-### 1.1. Hiện trạng
-Hệ thống xv6 hiện tại lưu thông tin tài khoản trong file `/etc/passwd` theo định dạng:
+Trong phiên bản hiện tại, thông tin tài khoản được lưu trong `/etc/passwd` với mật khẩu dạng văn bản thuần (plaintext). Người dùng có quyền đọc file này có thể biết mật khẩu của các tài khoản khác.
+
+UGP-41 hướng đến các mục tiêu:
+
+- Thay thế mật khẩu dạng văn bản thuần bằng mật khẩu băm có muối (salt).
+- Sử dụng thuật toán SHA-256 tự triển khai bằng ngôn ngữ C.
+- Sử dụng chung mã nguồn thuật toán băm cho máy host và user space của xv6.
+- Sử dụng chung cơ chế xác thực cho `login` và `su`.
+- Quy định rõ giới hạn độ dài và cách xử lý mật khẩu đầu vào.
+- Tự động sinh dữ liệu mật khẩu băm trong quá trình build filesystem.
+- Đảm bảo tương thích với các chức năng quản lý người dùng, nhóm và phân quyền đã triển khai.
+
+## 2. Hiện trạng hệ thống
+
+### 2.1. Dữ liệu tài khoản
+
+Theo thiết kế UGP-18 trong `docs/design/api.md` và mục 2.3 của `docs/design/design-proposal.md`, file `/etc/passwd` có định dạng:
 
 ```text
 name:password:uid:gid
 ```
 
-Trong đó, mật khẩu được lưu dưới dạng văn bản thuần (plaintext).
+Các tài khoản mẫu hiện tại:
 
-Các chương trình `login` và `su` sử dụng thông tin trong `/etc/passwd` để xác thực người dùng thông qua hàm `pwd_authenticate()` trong `user/pwd.c`.
+| User  | Mật khẩu |  UID | GID |
+| ----- | -------- | ---: | --: |
+| root  | root123  |    0 |   0 |
+| alice | alice123 | 1000 | 100 |
+| carol | carol123 | 1001 | 100 |
+| bob   | bob123   | 1002 | 200 |
 
-Việc lưu mật khẩu dưới dạng plaintext có hạn chế:
+Alice và Carol thuộc cùng nhóm có GID 100. Bob thuộc nhóm có GID 200.
 
-- Người có quyền đọc `/etc/passwd` có thể biết trực tiếp mật khẩu của các tài khoản.
-- Mật khẩu xuất hiện trực tiếp trong filesystem image `fs.img`.
-- Không có cơ chế bảo vệ mật khẩu khi dữ liệu tài khoản bị đọc trái phép.
+Các thông tin tài khoản và mật khẩu đăng nhập mẫu được giữ nguyên để tương thích với các bài kiểm thử của những tuần trước.
 
-### 1.2. Mục tiêu
-UGP-41 đề xuất thay thế cơ chế lưu mật khẩu plaintext bằng cơ chế băm mật khẩu sử dụng SHA-256 kết hợp salt.
-Các mục tiêu chính:
+### 2.2. Cơ chế xác thực hiện tại
 
-- Không lưu mật khẩu plaintext trong `/etc/passwd` của xv6.
-- Sử dụng salt riêng cho từng tài khoản.
-- Dùng chung thuật toán băm giữa môi trường host và xv6.
-- Thống nhất cơ chế xác thực của `login` và `su`.
-- Quy định rõ độ dài và cách xử lý mật khẩu đầu vào.
-- Giữ nguyên thông tin username, UID và GID.
-- Không ảnh hưởng đến cơ chế phân quyền và quản lý danh tính hiện tại.
-- Đảm bảo các chức năng hiện có tiếp tục hoạt động sau khi tích hợp.
+Thư viện `user/pwd.c` cung cấp các hàm:
 
-## 2. Phạm vi thực hiện
+- `getpwnam()`: tra cứu tài khoản theo tên.
+- `getpwuid()`: tra cứu tài khoản theo UID.
+- `getpwgid()`: tra cứu tài khoản theo GID.
+- `pwd_authenticate()`: xác thực mật khẩu.
+- `pwd_set_identity()`: chuyển định danh người dùng.
 
-### 2.1. Nội dung thực hiện
+Hàm `pwd_authenticate()` hiện sử dụng `strcmp()` để so sánh trực tiếp mật khẩu nhập vào với mật khẩu lưu trong `/etc/passwd`.
 
-- Xây dựng thuật toán SHA-256 bằng ngôn ngữ C.
-- Sinh salt ngẫu nhiên cho từng tài khoản trên host.
-- Xây dựng công cụ tạo file `etc/passwd` chứa mật khẩu đã băm.
-- Cập nhật cơ chế xác thực trong `user/pwd.c`.
-- Cập nhật cách nhập và kiểm tra mật khẩu trong `login` và `su`.
-- Cập nhật Makefile để tạo dữ liệu mật khẩu trước khi xây dựng `fs.img`.
-- Cập nhật các chương trình kiểm thử liên quan đến mật khẩu.
-- Kiểm tra việc lưu trữ mật khẩu trong filesystem image.
+Hai chương trình `login` và `su` sử dụng chung hàm xác thực này.
 
-### 2.2. Nội dung không thực hiện
+### 2.3. Hạn chế
 
-- Không thay đổi cấu trúc `struct proc`.
-- Không thay đổi cấu trúc inode.
-- Không bổ sung system call mới.
-- Không thay đổi thuật toán phân quyền Owner – Group – Others.
-- Không thay đổi cơ chế setuid khi thực thi chương trình.
-- Không xây dựng chức năng đổi mật khẩu bằng lệnh `passwd`.
-- Không xây dựng cơ chế quản lý tài khoản động.
-- Không triển khai `/etc/shadow`.
-- Không triển khai cơ chế khóa tài khoản sau nhiều lần đăng nhập thất bại.
-- Không xử lý việc ẩn ký tự mật khẩu trên console trong phạm vi UGP-41.
+- Mật khẩu được lưu trực tiếp trong filesystem.
+- User thường có thể đọc mật khẩu của tài khoản khác thông qua `/etc/passwd`.
+- Các tài khoản sử dụng cùng mật khẩu sẽ có trường mật khẩu giống nhau.
+- Mật khẩu chưa được bảo vệ bằng cơ chế băm.
+- Chưa có quy định thống nhất trong tài liệu thiết kế về giới hạn và cách xử lý mật khẩu đầu vào.
 
-Toàn bộ cơ chế băm và xác thực được thực hiện tại user space và môi trường host, không yêu cầu thay đổi kernel.
+## 3. Phạm vi và tính kế thừa
 
----
+UGP-41 là phần mở rộng của cơ chế quản lý tài khoản và xác thực đã triển khai trong các tuần trước.
 
-## 3. Lựa chọn thuật toán băm
+| Nhiệm vụ | Nội dung kế thừa                                              |
+| -------- | ------------------------------------------------------------- |
+| UGP-12   | Giữ nguyên metadata mode, UID, GID và cấu trúc inode 128 byte |
+| UGP-17   | Giữ nguyên cơ chế quản lý và chuyển đổi UID/GID               |
+| UGP-18   | Giữ nguyên cấu trúc passwd và API tra cứu tài khoản           |
+| UGP-19   | Kế thừa cơ chế tạo `/etc/passwd` bằng mkfs                    |
+| UGP-20   | Giữ nguyên mô hình DAC Owner – Group – Others                 |
+| UGP-23   | Giữ nguyên cơ chế kiểm tra quyền truy cập filesystem          |
+| UGP-24   | Giữ nguyên cơ chế kiểm tra quyền thực thi và tìm kiếm thư mục |
+| UGP-25   | Giữ nguyên cơ chế kiểm tra quyền tạo file                     |
+| Tuần 5   | Kế thừa login, su, whoami, id, chmod, chown và setuid         |
+| UGP-35   | Giữ nguyên cơ chế lưu trữ dữ liệu khi khởi động lại           |
 
-### 3.1. Thuật toán SHA-256
+UGP-41 không yêu cầu bổ sung syscall mới, thay đổi cấu trúc inode hoặc sửa cơ chế phân quyền trong kernel.
 
-SHA-256 là hàm băm mật mã thuộc họ SHA-2, có khả năng tạo giá trị băm kích thước cố định 256 bit từ dữ liệu đầu vào.
+Phần thay đổi tập trung vào user space, dữ liệu tài khoản, kiểm tra mật khẩu đầu vào và quá trình build filesystem.
 
-Đặc điểm:
+## 4. Thiết kế thuật toán băm
 
-- Kết quả băm có kích thước 32 byte.
-- Khi biểu diễn dưới dạng hexadecimal, kết quả gồm 64 ký tự.
-- Cùng dữ liệu đầu vào sẽ tạo cùng giá trị băm.
-- Không có cơ chế giải mã trực tiếp để khôi phục dữ liệu đầu vào.
-- Có thể triển khai bằng ngôn ngữ C mà không cần thư viện mật mã bên ngoài.
+### 4.1. Lựa chọn thuật toán
 
-SHA-256 được lựa chọn vì phù hợp với phạm vi đồ án và môi trường xv6 có số lượng thư viện hạn chế.
+Sử dụng SHA-256 tự triển khai bằng ngôn ngữ C.
 
-### 3.2. Salt
+Lý do lựa chọn:
 
-Salt là chuỗi byte ngẫu nhiên được kết hợp với mật khẩu trước khi thực hiện băm.
+- Phù hợp với phạm vi bài tập và yêu cầu UGP-41.
+- Có thể triển khai mà không cần thư viện mật mã bên ngoài.
+- Có thể biên dịch cùng một mã nguồn trên máy host và xv6.
+- Không yêu cầu bổ sung chức năng mật mã trong kernel.
+- Có bộ dữ liệu kiểm thử chuẩn để xác minh tính chính xác.
 
-Mỗi tài khoản sử dụng một salt riêng.
+Mã nguồn thuật toán dự kiến được đặt tại:
 
-Việc sử dụng salt giúp:
+- `user/sha256.c`
+- `user/sha256.h`
 
-- Hai tài khoản có cùng mật khẩu tạo ra các giá trị băm khác nhau khi sử dụng salt khác nhau.
-- Hạn chế hiệu quả của bảng tra cứu giá trị băm được tính trước.
-- Hạn chế khả năng tái sử dụng kết quả tính toán giữa nhiều tài khoản.
+File `sha256.c` được sử dụng chung cho cả công cụ sinh mật khẩu trên host và chương trình xác thực trong xv6.
 
-Salt không phải thông tin bí mật và được lưu cùng giá trị băm trong `/etc/passwd`.
+Mã nguồn không phụ thuộc trực tiếp vào syscall của xv6 hoặc thư viện đặc thù của máy host.
 
-### 3.3. Công thức băm
+### 4.2. Thiết kế muối (salt)
 
-Công thức sử dụng trong UGP-41:
+Mỗi tài khoản sử dụng một giá trị muối riêng.
+
+Thông số đề xuất:
+
+| Thành phần      | Giá trị                  |
+| --------------- | ------------------------ |
+| Độ dài salt     | 16 byte                  |
+| Độ dài SHA-256  | 32 byte                  |
+| Nguồn sinh salt | `/dev/urandom` trên host |
+| Mã hóa salt     | Hexadecimal chữ thường   |
+| Mã hóa hash     | Hexadecimal chữ thường   |
+
+Salt được sinh ngẫu nhiên trên máy host trong quá trình tạo dữ liệu tài khoản.
+
+Công cụ sinh salt phải đọc đủ 16 byte từ `/dev/urandom`. Nếu không thể sinh salt hợp lệ, quá trình tạo dữ liệu phải dừng và báo lỗi.
+
+Không sử dụng salt cố định hoặc dùng chung một salt cho toàn bộ tài khoản.
+
+Không cần bổ sung syscall sinh số ngẫu nhiên trong xv6.
+
+Việc sử dụng salt riêng giúp các tài khoản có cùng mật khẩu tạo ra các giá trị băm khác nhau và hạn chế hiệu quả của các bảng tra cứu giá trị băm được tính trước.
+
+Salt không cần được giữ bí mật và được lưu cùng giá trị băm.
+
+### 4.3. Công thức tính giá trị băm
+
+Giá trị băm được tính theo công thức:
 
 ```text
 hash = SHA256(salt_bytes || password_bytes)
@@ -102,107 +139,92 @@ hash = SHA256(salt_bytes || password_bytes)
 
 Trong đó:
 
-- `salt_bytes`: 16 byte salt ban đầu.
-- `password_bytes`: các byte của mật khẩu hợp lệ.
+- `salt_bytes`: 16 byte muối ban đầu.
+- `password_bytes`: các byte của mật khẩu hợp lệ sau khi xử lý dữ liệu đầu vào.
 - `||`: phép nối hai chuỗi byte.
-- `hash`: kết quả SHA-256 gồm 32 byte.
 
-Salt phải được giải mã từ hexadecimal về dạng byte trước khi thực hiện xác thực.
+Không đưa ký tự xuống dòng `\n`, ký tự kết thúc dòng `\r` hoặc ký tự kết thúc chuỗi `\0` vào dữ liệu băm.
 
-Không sử dụng trực tiếp chuỗi hexadecimal của salt làm dữ liệu đầu vào cho SHA-256.
+Salt được sử dụng dưới dạng 16 byte ban đầu, không sử dụng trực tiếp chuỗi hexadecimal 32 ký tự làm dữ liệu băm.
 
-### 3.4. Thông số kỹ thuật
+Công cụ trên host và hàm xác thực trong xv6 phải sử dụng cùng công thức và thứ tự dữ liệu.
 
-| Thành phần                 | Giá trị  |
-| -------------------------- | -------- |
-| Thuật toán                 | SHA-256  |
-| Kích thước salt            | 16 byte  |
-| Salt dạng hexadecimal      | 32 ký tự |
-| Kích thước hash            | 32 byte  |
-| Hash dạng hexadecimal      | 64 ký tự |
-| Ký tự phân cách            | `$`      |
-| Độ dài trường salt và hash | 97 ký tự |
-| Độ dài mật khẩu tối thiểu  | 1 byte   |
-| Độ dài mật khẩu tối đa     | 255 byte |
+### 4.4. Quy định về mật khẩu đầu vào
 
----
+#### 4.4.1. Giới hạn độ dài mật khẩu
 
-## 4. Quy định về mật khẩu đầu vào
+Mật khẩu hợp lệ có độ dài từ 1 đến 255 byte.
 
-### 4.1. Giới hạn độ dài mật khẩu
-
-Mật khẩu hợp lệ phải có độ dài từ 1 đến 255 byte.
-
-Hệ thống hiện tại sử dụng hằng số:
+Trong phiên bản hiện tại, `user/pwd.h` sử dụng hằng số:
 
 ```c
 #define PWD_PASS_MAX 256
 ```
 
-Bộ đệm có kích thước 256 byte, bao gồm:
+Bộ đệm có kích thước 256 byte, trong đó:
 
-- Tối đa 255 byte chứa nội dung mật khẩu.
-- 1 byte dành cho ký tự kết thúc chuỗi `\0`.
+- Tối đa 255 byte dùng để lưu nội dung mật khẩu.
+- 1 byte dùng để lưu ký tự kết thúc chuỗi `\0`.
 
-Độ dài được tính theo số byte, không phải số ký tự Unicode.
+Độ dài mật khẩu được tính theo số byte, không phải số ký tự Unicode.
 
-Đối với mật khẩu sử dụng ký tự ASCII, giới hạn tương ứng là 255 ký tự.
+Đối với mật khẩu sử dụng ký tự ASCII, giới hạn tối đa tương ứng là 255 ký tự.
 
-Độ dài mật khẩu được kiểm tra trước khi thực hiện băm hoặc xác thực.
+Độ dài mật khẩu phải được kiểm tra trước khi thực hiện băm hoặc xác thực.
 
-### 4.2. Mật khẩu rỗng
+#### 4.4.2. Mật khẩu rỗng
 
-Không cho phép sử dụng mật khẩu rỗng.
+Không cho phép mật khẩu rỗng.
 
-Nếu người dùng chỉ nhấn Enter mà không nhập nội dung:
+Nếu người dùng chỉ nhấn Enter mà không nhập nội dung mật khẩu:
 
 - Mật khẩu được xác định có độ dài bằng 0.
 - Hệ thống từ chối xác thực.
 - Không thực hiện băm mật khẩu.
-- Không thay đổi UID hoặc GID của tiến trình.
+- Không thực hiện chuyển đổi UID hoặc GID.
 
-Hàm `pwd_authenticate()` trả về `-1` khi nhận mật khẩu rỗng hoặc con trỏ mật khẩu không hợp lệ.
+Hàm `pwd_authenticate()` phải trả về `-1` khi nhận mật khẩu rỗng hoặc con trỏ mật khẩu bằng `NULL`.
 
-Công cụ tạo mật khẩu băm trên host cũng phải từ chối tài khoản có mật khẩu rỗng.
+Công cụ sinh mật khẩu trên host cũng phải từ chối tài khoản có mật khẩu rỗng.
 
-### 4.3. Mật khẩu vượt quá giới hạn
+#### 4.4.3. Xử lý mật khẩu vượt quá giới hạn
 
 Nếu người dùng nhập mật khẩu dài hơn 255 byte, hệ thống phải:
 
-1. Đánh dấu dữ liệu nhập không hợp lệ.
+1. Phát hiện mật khẩu vượt quá giới hạn.
 2. Từ chối toàn bộ mật khẩu vừa nhập.
 3. Không tự động cắt ngắn mật khẩu xuống 255 byte.
-4. Đọc bỏ phần dữ liệu còn lại cho đến hết dòng nhập.
-5. Không thực hiện băm hoặc xác thực mật khẩu vượt giới hạn.
+4. Đọc bỏ phần dữ liệu còn lại đến hết dòng nhập.
+5. Không thực hiện băm hoặc xác thực mật khẩu không hợp lệ.
 6. Thông báo lỗi cho người dùng.
 
-Đối với `login`, hệ thống tiếp tục vòng lặp đăng nhập và cho phép người dùng nhập lại.
+Đối với `login`, hệ thống từ chối lần đăng nhập hiện tại và cho phép người dùng đăng nhập lại.
 
-Đối với `su`, lần xác thực hiện tại thất bại và chương trình kết thúc mà không tạo shell mới hoặc thay đổi danh tính người dùng.
+Đối với `su`, hệ thống từ chối chuyển tài khoản, kết thúc lần xác thực và không khởi chạy shell mới.
 
-Việc đọc bỏ phần dữ liệu còn lại nhằm tránh trường hợp dữ liệu thừa bị sử dụng làm đầu vào cho lần đăng nhập tiếp theo.
+Việc đọc bỏ phần dữ liệu còn lại nhằm tránh trường hợp dữ liệu thừa bị sử dụng làm đầu vào cho lần nhập tiếp theo.
 
 Ví dụ:
 
 - Mật khẩu đúng có độ dài 255 byte.
-- Người dùng nhập mật khẩu đúng nhưng thêm một ký tự ở cuối.
-- Tổng độ dài là 256 byte.
-- Hệ thống phải từ chối xác thực, không được cắt ký tự cuối để tạo thành mật khẩu đúng.
+- Người dùng nhập mật khẩu đúng nhưng thêm một byte ở cuối.
+- Tổng độ dài mật khẩu là 256 byte.
+- Hệ thống phải từ chối xác thực, không được cắt bỏ byte cuối để tạo thành mật khẩu đúng.
 
-Công cụ tạo mật khẩu băm trên host phải báo lỗi và dừng quá trình tạo file nếu phát hiện mật khẩu vượt quá giới hạn.
+Công cụ `genpasswd` trên host phải báo lỗi và dừng quá trình tạo dữ liệu nếu phát hiện mật khẩu vượt quá giới hạn.
 
-### 4.4. Xử lý ký tự xuống dòng
+#### 4.4.4. Xử lý ký tự xuống dòng
 
 Ký tự xuống dòng `\n` sinh ra khi người dùng nhấn Enter không được tính vào mật khẩu.
 
 Quy định:
 
-- `\n` được sử dụng để xác định kết thúc dòng nhập.
-- `\r` hoặc cặp `\r\n` dùng làm dấu kết thúc dòng cũng không được đưa vào mật khẩu.
+- Ký tự `\n` được sử dụng để xác định kết thúc dòng nhập.
+- Ký tự `\r` hoặc cặp `\r\n` dùng làm dấu kết thúc dòng không được đưa vào mật khẩu.
 - Ký tự kết thúc chuỗi `\0` không được tính vào độ dài mật khẩu.
-- Không đưa các ký tự kết thúc dòng hoặc kết thúc chuỗi vào dữ liệu băm.
 - Không tự động loại bỏ khoảng trắng ở đầu hoặc cuối mật khẩu.
-- Không tự động chuyển đổi chữ hoa thành chữ thường.
+- Phân biệt chữ hoa và chữ thường.
+- Không thực hiện băm các ký tự kết thúc dòng hoặc kết thúc chuỗi.
 
 Ví dụ, người dùng nhập:
 
@@ -212,29 +234,33 @@ alice123
 
 Sau đó nhấn Enter.
 
-Dữ liệu thực tế được sử dụng để băm là 8 byte của chuỗi `alice123`, không bao gồm `\n` hoặc `\0`.
+Dữ liệu mật khẩu được sử dụng để tính SHA-256 chỉ gồm 8 byte của chuỗi `alice123`, không bao gồm `\n` hoặc `\0`.
 
-### 4.5. Cơ chế đọc mật khẩu
+#### 4.4.5. Cơ chế đọc và kiểm tra mật khẩu
 
-Xây dựng hàm đọc mật khẩu dùng chung cho `login` và `su`.
+Cần sử dụng cơ chế đọc mật khẩu thống nhất giữa `login` và `su`.
 
-Hàm đọc phải có khả năng:
+Cơ chế đọc phải đáp ứng các yêu cầu:
 
-- Đọc dữ liệu cho đến khi gặp ký tự kết thúc dòng.
+- Đọc dữ liệu cho đến khi gặp dấu kết thúc dòng.
 - Lưu tối đa 255 byte mật khẩu.
-- Phát hiện trường hợp có byte mật khẩu thứ 256.
-- Phân biệt mật khẩu dài đúng 255 byte với mật khẩu vượt giới hạn.
+- Phân biệt mật khẩu dài đúng 255 byte với mật khẩu dài hơn 255 byte.
+- Phát hiện mật khẩu vượt giới hạn ngay cả khi dữ liệu được chia thành nhiều lần `read()`.
 - Đọc bỏ dữ liệu thừa đến hết dòng.
 - Từ chối mật khẩu rỗng.
 - Từ chối dữ liệu chứa byte NUL bên trong mật khẩu.
-- Xử lý lỗi đọc hoặc EOF trước khi hoàn tất dòng nhập.
-- Kết thúc chuỗi hợp lệ bằng `\0`.
+- Từ chối xác thực nếu xảy ra lỗi đọc hoặc EOF trước khi hoàn tất dòng nhập.
+- Bổ sung ký tự kết thúc chuỗi `\0` sau nội dung mật khẩu hợp lệ.
 
-Không sử dụng cách đọc làm mất dữ liệu mà không phát hiện được mật khẩu vượt giới hạn.
+Không sử dụng cơ chế đọc làm mất dữ liệu hoặc tự động cắt ngắn mật khẩu mà không phát hiện được lỗi.
 
-Có thể triển khai hàm đọc dựa trên `read()` để kiểm soát chính xác số byte và trạng thái kết thúc dòng.
+Cần rà soát hàm đọc dữ liệu hiện tại trong `login.c`, `su.c` và giới hạn bộ đệm console của xv6 trước khi triển khai.
 
-### 4.6. Quy tắc đối với file dữ liệu trên host
+Giới hạn 255 byte là giới hạn của dữ liệu mật khẩu tại tầng xác thực. Khả năng nhập đầy đủ 255 byte qua console phải được kiểm chứng trong quá trình triển khai.
+
+Nếu console không hỗ trợ độ dài này hoặc làm mất dữ liệu trước khi user space có thể kiểm tra, cần trao đổi với nhóm để thống nhất giới hạn nhập phù hợp hoặc điều chỉnh phạm vi triển khai. Không được xác thực thành công bằng mật khẩu đã bị cắt ngắn.
+
+#### 4.4.6. Quy định đối với dữ liệu trên host
 
 File `etc/passwd.in` sử dụng dấu `:` để phân cách các trường.
 
@@ -243,43 +269,48 @@ Do đó, mật khẩu được khai báo trong file này không được chứa:
 - Dấu hai chấm `:`.
 - Ký tự xuống dòng `\n`.
 - Ký tự carriage return `\r`.
-- Byte NUL `\0`.
+- Byte NUL bên trong mật khẩu.
 
-Đây là giới hạn của định dạng file dữ liệu đầu vào, không phải giới hạn của thuật toán SHA-256.
+Đây là giới hạn của định dạng dữ liệu tài khoản đầu vào, không phải giới hạn của thuật toán SHA-256.
 
-Công cụ host phải kiểm tra độ dài mật khẩu và định dạng dữ liệu trước khi tạo hash.
+Công cụ host phải kiểm tra độ dài và định dạng mật khẩu trước khi thực hiện băm.
 
-### 4.7. Bảng tổng hợp quy định
+#### 4.4.7. Tổng hợp quy định
 
 | Trường hợp                         | Cách xử lý                       |
 | ---------------------------------- | -------------------------------- |
+| Mật khẩu tối thiểu                 | 1 byte                           |
+| Mật khẩu tối đa                    | 255 byte                         |
 | Mật khẩu rỗng                      | Từ chối                          |
 | Mật khẩu từ 1 đến 255 byte         | Tiếp tục xác thực                |
 | Mật khẩu từ 256 byte trở lên       | Từ chối toàn bộ                  |
-| Mật khẩu vượt giới hạn             | Không cắt ngắn, đọc bỏ phần thừa |
+| Dữ liệu vượt giới hạn              | Đọc bỏ phần thừa, không cắt ngắn |
 | Ký tự Enter `\n`                   | Không tính vào mật khẩu          |
 | Dấu kết thúc dòng `\r` hoặc `\r\n` | Không tính vào mật khẩu          |
 | Ký tự kết thúc chuỗi `\0`          | Không đưa vào dữ liệu băm        |
 | Byte NUL bên trong mật khẩu        | Từ chối                          |
-| Khoảng trắng đầu hoặc cuối         | Giữ nguyên                       |
+| Khoảng trắng đầu và cuối           | Giữ nguyên                       |
 | Chữ hoa và chữ thường              | Phân biệt                        |
-| Lỗi đọc hoặc EOF giữa dòng         | Từ chối xác thực                 |
 
-Các quy định này được áp dụng thống nhất cho `login`, `su` khi yêu cầu mật khẩu, `pwd_authenticate()` và công cụ tạo mật khẩu băm trên host.
-
----
+Các quy định trên được áp dụng thống nhất cho `login`, `su` khi yêu cầu mật khẩu, hàm `pwd_authenticate()` và công cụ sinh mật khẩu trên host.
 
 ## 5. Thiết kế định dạng lưu trữ
 
-### 5.1. Định dạng hiện tại
+### 5.1. Định dạng mới
+
+Giữ nguyên cấu trúc bốn trường của `/etc/passwd` theo UGP-18:
 
 ```text
 name:password:uid:gid
 ```
 
-Trường `password` chứa mật khẩu plaintext.
+Thay nội dung trường `password` bằng:
 
-### 5.2. Định dạng đề xuất
+```text
+salt$hash
+```
+
+Định dạng hoàn chỉnh:
 
 ```text
 name:salt$hash:uid:gid
@@ -287,174 +318,174 @@ name:salt$hash:uid:gid
 
 Trong đó:
 
-- `name`: tên tài khoản.
-- `salt`: salt biểu diễn bằng 32 ký tự hexadecimal.
-- `hash`: kết quả SHA-256 biểu diễn bằng 64 ký tự hexadecimal.
-- `uid`: định danh người dùng.
-- `gid`: định danh nhóm.
+| Trường | Ý nghĩa                              |
+| ------ | ------------------------------------ |
+| name   | Tên tài khoản                        |
+| salt   | Muối gồm 32 ký tự hexadecimal        |
+| hash   | Giá trị băm gồm 64 ký tự hexadecimal |
+| uid    | Định danh người dùng                 |
+| gid    | Định danh nhóm                       |
 
-Ví dụ minh họa cấu trúc:
+Ví dụ minh họa:
 
 ```text
-alice:<32-hex-salt>$<64-hex-hash>:1000:100
+alice:<salt_hex>$<hash_hex>:1000:100
 ```
 
-Các chuỗi trong dấu ngoặc nhọn chỉ là ký hiệu minh họa, không phải giá trị salt và hash thực tế.
+Đây là ví dụ định dạng, không phải giá trị băm thực tế.
 
-### 5.3. Lý do sử dụng ký tự `$`
+### 5.2. Kích thước trường mật khẩu
 
-Hệ thống hiện tại sử dụng dấu `:` để phân cách bốn trường thông tin tài khoản.
+- Salt: 32 ký tự.
+- Dấu phân cách `$`: 1 ký tự.
+- Hash: 64 ký tự.
+- Tổng cộng: 97 ký tự, không tính ký tự kết thúc chuỗi.
 
-Sử dụng `$` để phân cách salt và hash giúp:
+Trường mật khẩu không chứa dấu `:` nên không làm thay đổi số lượng trường của mỗi dòng.
 
-- Giữ nguyên cấu trúc bốn trường.
-- Không ảnh hưởng đến cơ chế phân tích username, UID và GID.
-- Hạn chế thay đổi trong các hàm tra cứu tài khoản.
+Với `PWD_PASS_MAX = 256` và `LINE_MAX = 512` trong phiên bản hiện tại, định dạng mới phù hợp với kích thước bộ đệm.
 
-### 5.4. Kiểm tra định dạng
+Cần phân biệt:
 
-Trường mật khẩu đã băm phải đáp ứng các điều kiện:
+- Mật khẩu plaintext đầu vào có độ dài tối đa 255 byte.
+- Trường mật khẩu đã băm có độ dài cố định 97 ký tự.
+- Trường mật khẩu đã băm cần 98 byte khi tính cả ký tự kết thúc chuỗi `\0`.
 
-- Tổng độ dài đúng 97 ký tự.
+Giữ nguyên cấu trúc `struct passwd` và các API tra cứu tài khoản.
+
+Cần kiểm thử lại khả năng xử lý dòng dài bị chia giữa nhiều lần `read()`.
+
+### 5.3. Kiểm tra định dạng trường mật khẩu
+
+Trường mật khẩu đã băm phải đáp ứng các yêu cầu:
+
+- Có tổng độ dài đúng 97 ký tự.
 - Salt có đúng 32 ký tự hexadecimal.
 - Hash có đúng 64 ký tự hexadecimal.
-- Có đúng một ký tự `$` tại vị trí phân cách.
-- Chỉ sử dụng hexadecimal chữ thường từ `0–9` và `a–f`.
+- Có đúng một dấu `$` nằm giữa salt và hash.
+- Các ký tự hexadecimal thuộc tập `0–9` và `a–f`.
 - Không chứa dữ liệu thừa.
 
 Nếu trường mật khẩu không đúng định dạng, hệ thống phải từ chối xác thực.
 
 Không hỗ trợ xác thực dự phòng bằng mật khẩu plaintext.
 
-### 5.5. Cấu trúc dữ liệu
+## 6. Thiết kế cơ chế xác thực
 
-Giữ nguyên cấu trúc `struct passwd`:
+### 6.1. Hàm xác thực dùng chung
 
-```c
-#define PWD_NAME_MAX 32
-#define PWD_PASS_MAX 256
-
-struct passwd {
-  char pw_name[PWD_NAME_MAX];
-  char pw_passwd[PWD_PASS_MAX];
-  int pw_uid;
-  int pw_gid;
-};
-```
-
-Trường `pw_passwd` được sử dụng để lưu chuỗi `salt$hash` thay cho mật khẩu plaintext.
-
-Chuỗi `salt$hash` có độ dài 97 ký tự, cần 98 byte khi tính cả ký tự kết thúc chuỗi `\0`.
-
-Do đó, bộ đệm 256 byte hiện tại đủ để lưu dữ liệu mới.
-
-Bộ đệm đọc dòng trong `pwd.c` có kích thước 512 byte, đủ cho một bản ghi hợp lệ theo định dạng mới.
-
-Không cần thay đổi kích thước cấu trúc `struct passwd`.
-
----
-
-## 6. Thiết kế module SHA-256 dùng chung
-
-### 6.1. Yêu cầu
-
-Thuật toán SHA-256 được triển khai bằng C và sử dụng chung giữa:
-
-- Công cụ tạo mật khẩu băm trên host.
-- Chương trình xác thực trong xv6.
-
-Không sử dụng hai phiên bản thuật toán độc lập để tránh sai khác kết quả băm.
-
-Module không phụ thuộc vào system call của xv6 hoặc thư viện mật mã bên ngoài.
-
-### 6.2. Cấu trúc file đề xuất
-
-```text
-common/
-  sha256.c
-  sha256.h
-```
-
-Trong đó:
-
-- `sha256.h`: khai báo cấu trúc dữ liệu, hằng số và các hàm.
-- `sha256.c`: triển khai thuật toán SHA-256.
-
-### 6.3. API đề xuất
+Giữ nguyên khai báo:
 
 ```c
-void sha256_init(SHA256_CTX *ctx);
-
-void sha256_update(
-    SHA256_CTX *ctx,
-    const unsigned char *data,
-    unsigned int len
-);
-
-void sha256_final(
-    SHA256_CTX *ctx,
-    unsigned char hash[32]
-);
+int pwd_authenticate(const struct passwd *user,
+                     const char *password);
 ```
 
-Quy trình tính hash mật khẩu:
+Thay đổi phần xử lý bên trong hàm tại `user/pwd.c`.
 
-```text
-sha256_init()
-      |
-      v
-sha256_update(salt_bytes, 16)
-      |
-      v
-sha256_update(password_bytes, password_length)
-      |
-      v
-sha256_final()
-      |
-      v
-32-byte hash
+Quy trình xác thực:
+
+1. Kiểm tra con trỏ tài khoản và mật khẩu đầu vào.
+2. Kiểm tra mật khẩu không rỗng và có độ dài không vượt quá 255 byte.
+3. Kiểm tra trường mật khẩu đã lưu có đúng định dạng `salt$hash`.
+4. Kiểm tra độ dài salt và hash.
+5. Kiểm tra các ký tự hexadecimal hợp lệ.
+6. Giải mã salt thành 16 byte.
+7. Giải mã hash đã lưu thành 32 byte.
+8. Tính SHA-256 từ salt và mật khẩu người dùng nhập.
+9. So sánh đầy đủ 32 byte của hai giá trị băm, không dừng ngay tại byte khác nhau đầu tiên.
+10. Trả về kết quả xác thực.
+
+Quy ước giá trị trả về:
+
+| Giá trị | Ý nghĩa             |
+| ------- | ------------------- |
+| 0       | Xác thực thành công |
+| -1      | Xác thực thất bại   |
+
+Các trường hợp phải từ chối xác thực:
+
+- Con trỏ tài khoản hoặc mật khẩu bằng `NULL`.
+- Mật khẩu rỗng.
+- Mật khẩu vượt quá giới hạn.
+- Mật khẩu chứa ký tự xuống dòng chưa được xử lý.
+- Mật khẩu không khớp.
+- Tài khoản không tồn tại.
+- Dữ liệu salt hoặc hash sai định dạng.
+- Trường mật khẩu còn ở dạng văn bản thuần.
+
+Việc phát hiện byte NUL bên trong dữ liệu nhập và mật khẩu bị cắt ngắn phải được thực hiện tại bước đọc mật khẩu, trước khi truyền chuỗi C vào `pwd_authenticate()`.
+
+Không hỗ trợ đồng thời hai cơ chế xác thực mật khẩu thường và mật khẩu băm.
+
+### 6.2. Tích hợp với login
+
+Giữ nguyên luồng xử lý hiện tại của `login`:
+
+1. Nhập tên tài khoản.
+2. Tra cứu tài khoản bằng `getpwnam()`.
+3. Nhập mật khẩu.
+4. Kiểm tra mật khẩu theo quy định tại mục 4.4.
+5. Gọi `pwd_authenticate()` nếu dữ liệu đầu vào hợp lệ.
+6. Nếu xác thực thành công, chuyển sang định danh của tài khoản và khởi chạy shell.
+7. Nếu xác thực thất bại, từ chối đăng nhập và cho phép đăng nhập lại.
+8. Khi thoát shell, quay lại chương trình login.
+
+Không thay đổi UID hoặc GID trước khi xác thực thành công.
+
+Nếu mật khẩu rỗng hoặc vượt giới hạn, không được thực hiện xác thực bằng dữ liệu không hợp lệ.
+
+Không triển khai thêm một hàm băm riêng trong `login.c`.
+
+### 6.3. Tích hợp với su
+
+Chương trình `su` tiếp tục sử dụng chung hàm `pwd_authenticate()`.
+
+Đối với user thường, mật khẩu phải được kiểm tra theo quy định tại mục 4.4 trước khi gọi hàm xác thực.
+
+Nếu mật khẩu không hợp lệ hoặc xác thực thất bại, chương trình phải từ chối chuyển tài khoản và không khởi chạy shell mới.
+
+Giữ nguyên:
+
+- Cơ chế chuyển đổi UID/GID.
+- Cơ chế real UID và effective UID đã triển khai.
+- Cơ chế setuid của chương trình `su`.
+- Quy tắc real root được sử dụng `su` mà không cần nhập mật khẩu.
+- Quy tắc không để lộ quyền root sau khi thoát shell.
+
+Việc bỏ qua xác thực mật khẩu của root phải dựa trên real UID:
+
+```c
+getruid() == 0
 ```
 
-Các hàm chuyển đổi hexadecimal cũng cần được triển khai thống nhất để đảm bảo host và xv6 sử dụng cùng cách biểu diễn dữ liệu.
+Không sử dụng effective UID bằng 0 làm điều kiện duy nhất để bỏ qua xác thực.
 
-### 6.4. Yêu cầu kiểm thử thuật toán
+Các ca kiểm thử mật khẩu đúng, sai, rỗng và vượt giới hạn của `su` phải được thực hiện từ user thường để không đi qua ngoại lệ xác thực của real root.
 
-Trước khi tích hợp vào hệ thống xác thực, module SHA-256 phải được kiểm tra bằng các test vector chuẩn.
+### 6.4. Tương thích với whoami và id
 
-Ví dụ:
+Không thay đổi thông tin tên tài khoản, UID hoặc GID.
 
-SHA-256 của chuỗi `abc`:
+Các chương trình `whoami` và `id` tiếp tục hoạt động theo cơ chế tra cứu và hiển thị định danh hiện tại.
 
-```text
-ba7816bf8f01cfea414140de5dae2223
-b00361a396177a9cb410ff61f20015ad
-```
-
-Hai dòng trên ghép lại thành một chuỗi hexadecimal 64 ký tự.
-
-Ngoài ra, cần kiểm tra:
-
-- Dữ liệu đầu vào rỗng ở cấp thuật toán SHA-256.
-- Dữ liệu có độ dài 55, 56, 63, 64 và 65 byte.
-- Dữ liệu được cập nhật qua nhiều lần gọi `sha256_update()`.
-- Mật khẩu có độ dài tối đa kết hợp với salt.
-- Kết quả băm giữa host và xv6 phải giống nhau khi sử dụng cùng dữ liệu.
-
-Việc kiểm tra dữ liệu rỗng ở cấp thuật toán không đồng nghĩa với việc cho phép mật khẩu rỗng trong hệ thống xác thực.
-
----
-
-## 7. Thiết kế tạo mật khẩu băm trên host
+## 7. Thiết kế công cụ sinh mật khẩu trên host
 
 ### 7.1. File dữ liệu đầu vào
 
-Sử dụng file:
+Chuyển dữ liệu tài khoản mẫu hiện tại sang:
 
 ```text
 etc/passwd.in
 ```
 
-File chứa thông tin tài khoản mẫu phục vụ quá trình xây dựng filesystem image.
+File này giữ định dạng:
+
+```text
+name:password:uid:gid
+```
+
+Nội dung dữ liệu tài khoản mẫu:
 
 ```text
 root:root123:0:0
@@ -463,564 +494,339 @@ carol:carol123:1001:100
 bob:bob123:1002:200
 ```
 
-Các mật khẩu trên chỉ là mật khẩu mẫu của đồ án, không sử dụng cho hệ thống thực tế.
+Đây là dữ liệu phục vụ build và kiểm thử trên máy host.
 
-File `etc/passwd.in` chỉ tồn tại trong môi trường host và không được đưa vào `fs.img`.
+Không sử dụng mật khẩu thật hoặc mật khẩu cá nhân trong file này.
 
-### 7.2. Công cụ tạo dữ liệu
+Không đưa `etc/passwd.in` vào `fs.img`.
 
-Xây dựng chương trình:
+### 7.2. Công cụ sinh mật khẩu
+
+Dự kiến xây dựng công cụ:
 
 ```text
 tools/genpasswd.c
 ```
 
-Chương trình thực hiện:
+Công cụ được biên dịch bằng trình biên dịch C trên host và sử dụng chung mã nguồn `user/sha256.c`.
 
-1. Mở file `etc/passwd.in`.
-2. Đọc từng bản ghi tài khoản.
-3. Kiểm tra định dạng bản ghi.
-4. Kiểm tra username, UID và GID.
-5. Kiểm tra mật khẩu theo quy định tại mục 4.
-6. Sinh salt ngẫu nhiên 16 byte.
-7. Tính SHA-256 từ salt và mật khẩu.
-8. Chuyển salt và hash sang hexadecimal.
-9. Ghi bản ghi theo định dạng mới.
-10. Tạo file `etc/passwd` hoàn chỉnh.
+Quy trình xử lý:
 
-### 7.3. Sinh salt
+1. Đọc từng dòng từ `etc/passwd.in`.
+2. Kiểm tra định dạng dữ liệu tài khoản.
+3. Kiểm tra username, UID và GID.
+4. Kiểm tra mật khẩu theo quy định tại mục 4.4.
+5. Sinh salt ngẫu nhiên cho từng tài khoản.
+6. Tính giá trị băm SHA-256.
+7. Chuyển salt và hash sang hexadecimal.
+8. Ghi dữ liệu theo định dạng mới vào `etc/passwd`.
+9. Báo lỗi và dừng quá trình build nếu dữ liệu đầu vào không hợp lệ hoặc không thể sinh salt.
 
-Salt được sinh trên host bằng nguồn ngẫu nhiên:
+Công cụ phải từ chối mật khẩu rỗng hoặc mật khẩu dài hơn 255 byte.
 
-```text
-/dev/urandom
-```
+Ký tự kết thúc dòng của bản ghi không được đưa vào dữ liệu mật khẩu dùng để băm.
 
-Mỗi tài khoản nhận một salt riêng gồm 16 byte.
+Không tự động cắt ngắn mật khẩu hoặc bản ghi vượt quá kích thước bộ đệm.
 
-Yêu cầu:
+File đầu ra nên được tạo qua file tạm và chỉ thay thế `etc/passwd` sau khi quá trình sinh dữ liệu thành công.
 
-- Không sử dụng salt cố định cho toàn bộ tài khoản.
-- Không sử dụng username hoặc UID làm salt.
-- Không sử dụng thời gian hệ thống làm nguồn ngẫu nhiên duy nhất.
-- Phải đọc đủ 16 byte từ nguồn ngẫu nhiên.
-- Nếu không thể sinh salt hợp lệ, chương trình phải báo lỗi và dừng.
+Không in mật khẩu dạng văn bản thuần trong thông báo lỗi.
 
-Salt được tạo khi sinh lại file `etc/passwd`, không được tạo lại trong mỗi lần đăng nhập.
+Nếu xảy ra lỗi, công cụ phải trả về mã lỗi khác 0 để Makefile dừng quá trình build.
 
-### 7.4. Xử lý lỗi
+### 7.3. Tích hợp Makefile
 
-Công cụ host phải từ chối dữ liệu nếu:
+Bổ sung các quy tắc build để:
 
-- File đầu vào không tồn tại.
-- Bản ghi không có đúng bốn trường.
-- Username không hợp lệ hoặc vượt giới hạn.
-- UID hoặc GID không hợp lệ.
-- Mật khẩu rỗng.
-- Mật khẩu vượt quá 255 byte.
-- Bản ghi chứa dữ liệu không hợp lệ.
-- Không thể sinh salt.
-- Không thể ghi file kết quả.
+- Biên dịch công cụ `genpasswd` bằng trình biên dịch của host.
+- Biên dịch SHA-256 cho cả host và xv6.
+- Sinh `etc/passwd` từ `etc/passwd.in` trước khi tạo `fs.img`.
+- Khai báo đầy đủ các file phụ thuộc.
+- Dừng quá trình build nếu công cụ sinh mật khẩu thất bại.
+- Cập nhật quy tắc `make clean`.
+- Cập nhật `.gitignore` cho file và chương trình được sinh tự động.
+- Chuyển `etc/passwd` từ file được quản lý trực tiếp trong Git thành file sinh tự động khi triển khai.
 
-Khi xảy ra lỗi:
-
-- Trả về mã lỗi khác 0.
-- Không tiếp tục xây dựng filesystem image bằng dữ liệu không hợp lệ.
-- Không in mật khẩu plaintext trong thông báo lỗi.
-- Không để lại file `etc/passwd` mới chỉ được ghi một phần.
-
-Có thể sử dụng file tạm và chỉ thay thế `etc/passwd` sau khi toàn bộ dữ liệu được tạo thành công.
-
----
-
-## 8. Thiết kế cơ chế xác thực trong xv6
-
-### 8.1. Hàm xác thực dùng chung
-
-Giữ nguyên vai trò của hàm:
-
-```c
-int pwd_authenticate(
-    const char *name,
-    const char *password
-);
-```
-
-Quy ước giá trị trả về:
-
-- `0`: xác thực thành công.
-- `-1`: xác thực thất bại.
-
-Cả `login` và `su` sử dụng hàm này để xác thực mật khẩu.
-
-### 8.2. Quy trình xác thực
-
-Bước 1: Kiểm tra username và mật khẩu đầu vào.
-
-Bước 2: Kiểm tra độ dài mật khẩu nằm trong khoảng từ 1 đến 255 byte.
-
-Bước 3: Sử dụng `getpwnam()` để tìm thông tin tài khoản.
-
-Bước 4: Nếu tài khoản không tồn tại, trả về `-1`.
-
-Bước 5: Lấy trường `pw_passwd` chứa `salt$hash`.
-
-Bước 6: Kiểm tra định dạng trường mật khẩu đã băm.
-
-Bước 7: Tách salt và hash.
-
-Bước 8: Giải mã salt hexadecimal thành 16 byte.
-
-Bước 9: Tính giá trị SHA-256 từ salt và mật khẩu người dùng vừa nhập.
-
-Bước 10: So sánh giá trị hash tính được với hash lưu trong `/etc/passwd`.
-
-Bước 11: Trả về kết quả xác thực.
-
-### 8.3. Sơ đồ xác thực
-
-```text
-Người dùng nhập mật khẩu
-           |
-           v
-Kiểm tra dữ liệu đầu vào
-           |
-           v
-    Mật khẩu hợp lệ?
-       /         \
-     Không        Có
-       |           |
-       v           v
-    Từ chối    Tìm tài khoản
-                   |
-                   v
-            Tài khoản tồn tại?
-               /         \
-             Không        Có
-               |           |
-               v           v
-            Từ chối   Đọc salt$hash
-                           |
-                           v
-                    Kiểm tra định dạng
-                           |
-                           v
-                    Tính SHA-256
-                           |
-                           v
-                      So sánh hash
-                       /        \
-                    Khác        Giống
-                      |           |
-                      v           v
-                   Thất bại   Thành công
-```
-
-### 8.4. So sánh giá trị băm
-
-Giá trị hash được lưu trong `/etc/passwd` phải được giải mã về dạng 32 byte hoặc được so sánh với kết quả hexadecimal có cùng định dạng.
-
-Ưu tiên triển khai phép so sánh trên toàn bộ 32 byte hash, không kết thúc ngay tại byte khác nhau đầu tiên.
-
-Chỉ trả về thành công khi toàn bộ giá trị hash trùng khớp.
-
-### 8.5. Xử lý dữ liệu không hợp lệ
-
-Hàm `pwd_authenticate()` trả về `-1` trong các trường hợp:
-
-- Username không hợp lệ.
-- Mật khẩu rỗng.
-- Mật khẩu vượt quá giới hạn.
-- Tài khoản không tồn tại.
-- Không đọc được `/etc/passwd`.
-- Trường mật khẩu không đúng định dạng.
-- Salt hoặc hash chứa ký tự không hợp lệ.
-- Giá trị hash không khớp.
-
-Không cho phép xác thực bằng cách so sánh mật khẩu nhập với trường plaintext cũ.
-
----
-
-## 9. Tích hợp với login và su
-
-### 9.1. Chương trình login
-
-File liên quan:
-
-```text
-user/login.c
-```
-
-Quy trình:
-
-1. Yêu cầu người dùng nhập username.
-2. Yêu cầu nhập mật khẩu.
-3. Đọc và kiểm tra mật khẩu theo quy định tại mục 4.
-4. Gọi `pwd_authenticate()`.
-5. Nếu xác thực thất bại, thông báo lỗi và cho phép đăng nhập lại.
-6. Nếu xác thực thành công, lấy UID và GID của tài khoản.
-7. Thiết lập danh tính tiến trình.
-8. Khởi chạy shell.
-
-Khi thay đổi danh tính, phải thực hiện `setgid()` trước `setuid()` theo cơ chế hiện tại.
-
-Không được thay đổi UID hoặc GID trước khi xác thực thành công.
-
-Nếu người dùng thoát shell, hệ thống tiếp tục quay về màn hình đăng nhập theo cơ chế hiện tại.
-
-### 9.2. Chương trình su
-
-File liên quan:
-
-```text
-user/su.c
-```
-
-Đối với người dùng thông thường:
-
-1. Xác định tài khoản đích.
-2. Yêu cầu nhập mật khẩu của tài khoản đích.
-3. Kiểm tra dữ liệu đầu vào.
-4. Gọi `pwd_authenticate()`.
-5. Chỉ chuyển danh tính khi xác thực thành công.
-6. Nếu xác thực thất bại, kết thúc chương trình mà không tạo shell mới.
-
-### 9.3. Ngoại lệ đối với root
-
-Giữ nguyên cơ chế root có thể sử dụng `su` để chuyển sang tài khoản khác mà không cần nhập mật khẩu.
-
-Việc xác định root phải dựa trên real UID:
-
-```c
-getruid() == 0
-```
-
-Không sử dụng effective UID bằng 0 làm điều kiện duy nhất để bỏ qua xác thực vì chương trình `su` có thể được thực thi với quyền setuid-root.
-
-Ngoại lệ này chỉ áp dụng cho `su`, không áp dụng cho quá trình đăng nhập bằng `login`.
-
-Root đăng nhập qua `login` vẫn phải cung cấp mật khẩu hợp lệ.
-
-### 9.4. Bảo toàn danh tính
-
-UGP-41 chỉ thay đổi cơ chế xác thực mật khẩu.
-
-Không thay đổi quy tắc quản lý:
-
-- UID.
-- GID.
-- Real UID.
-- Setuid.
-- Kế thừa danh tính qua `fork()` và `exec()`.
-
-Nếu xác thực thất bại, không được làm thay đổi danh tính của shell gọi chương trình.
-
----
-
-## 10. Tích hợp với Makefile và filesystem image
-
-### 10.1. Quy trình xây dựng
-
-Quy trình đề xuất:
+Luồng build dự kiến:
 
 ```text
 etc/passwd.in
-       |
-       v
-tools/genpasswd
-       |
-       v
+      |
+      v
+genpasswd + sha256.c
+      |
+      v
 etc/passwd
-       |
-       v
-mkfs
-       |
-       v
-fs.img
-       |
-       v
-/etc/passwd trong xv6
+      |
+      v
+     mkfs
+      |
+      v
+    fs.img
 ```
 
-### 10.2. Thay đổi Makefile
+Giữ nguyên đường dẫn đầu ra `etc/passwd` vì `mkfs/mkfs.c` hiện có xử lý riêng đối với đường dẫn này.
 
-Makefile cần được cập nhật để:
+Không đưa công cụ `genpasswd` hoặc file `etc/passwd.in` vào filesystem image.
 
-- Biên dịch module SHA-256 cho môi trường host.
-- Biên dịch công cụ `tools/genpasswd`.
-- Tạo file `etc/passwd` từ `etc/passwd.in`.
-- Đảm bảo file `etc/passwd` được tạo trước khi chạy `mkfs`.
-- Liên kết module SHA-256 với các chương trình xv6 sử dụng cơ chế xác thực.
-- Xây dựng lại file mật khẩu khi dữ liệu đầu vào hoặc mã nguồn liên quan thay đổi.
-- Dừng quá trình build nếu công cụ tạo mật khẩu trả về lỗi.
+Không cần thay đổi cấu trúc filesystem hoặc định dạng inode.
 
-### 10.3. Tích hợp với mkfs
+## 8. Bảo vệ dữ liệu tài khoản
 
-Giữ nguyên đường dẫn file đầu vào:
+### 8.1. Quyền truy cập
 
-```text
-etc/passwd
-```
-
-Điều này giúp tương thích với cơ chế hiện tại của `mkfs` khi đưa file vào filesystem image.
-
-File trong xv6 vẫn có đường dẫn:
-
-```text
-/etc/passwd
-```
-
-Metadata được giữ nguyên:
+Theo thiết kế UGP-12 trong `docs/design/api.md`, giữ nguyên metadata:
 
 | Đối tượng     | Mode | UID | GID |
-| ------------- | ---- | --- | --- |
-| `/etc`        | 0755 | 0   | 0   |
-| `/etc/passwd` | 0644 | 0   | 0   |
+| ------------- | ---: | --: | --: |
+| `/etc`        | 0755 |   0 |   0 |
+| `/etc/passwd` | 0644 |   0 |   0 |
 
-Không đưa file `etc/passwd.in` vào filesystem image.
+Quy tắc:
 
-Không đưa công cụ host `genpasswd` vào filesystem image.
+- Root có quyền đọc và ghi dữ liệu tài khoản.
+- User thường được đọc `/etc/passwd` để phục vụ tra cứu thông tin.
+- User thường không được ghi hoặc thay đổi nội dung `/etc/passwd`.
+- User thường không được xóa hoặc thay thế `/etc/passwd` thông qua thư mục `/etc`.
 
-### 10.4. Quản lý file được sinh tự động
-
-File `etc/passwd` chứa salt và hash được tạo tự động trong quá trình build.
-
-Cần:
-
-- Chuyển dữ liệu tài khoản mẫu sang `etc/passwd.in`.
-- Ngừng theo dõi file `etc/passwd` cũ bằng Git.
-- Bổ sung file được sinh tự động vào `.gitignore`.
-- Cập nhật `make clean` để xóa các sản phẩm build liên quan.
-
-Không xóa file `etc/passwd.in` khi thực hiện `make clean`.
-
-### 10.5. Chuyển đổi filesystem image cũ
-
-Filesystem image được tạo trước UGP-41 vẫn có thể chứa mật khẩu plaintext.
-
-Do hệ thống không hỗ trợ xác thực dự phòng bằng plaintext, cần xây dựng lại `fs.img` khi chuyển sang cơ chế mới lần đầu.
-
-Trước khi xây dựng lại, cần sao lưu dữ liệu cần thiết vì việc tạo lại filesystem image sẽ làm mất các dữ liệu chỉ tồn tại trong image cũ.
-
-Sau khi chuyển đổi thành công, việc khởi động lại QEMU với cùng `fs.img` không được làm thay đổi salt hoặc hash đã lưu.
-
----
-
-## 11. Danh sách file dự kiến thay đổi
-
-| File                              | Nội dung                                        |
-| --------------------------------- | ----------------------------------------------- |
-| `common/sha256.h`                 | Khai báo API SHA-256                            |
-| `common/sha256.c`                 | Triển khai SHA-256 dùng chung                   |
-| `tools/genpasswd.c`               | Tạo dữ liệu mật khẩu băm trên host              |
-| `etc/passwd.in`                   | Dữ liệu tài khoản mẫu                           |
-| `etc/passwd`                      | File được sinh tự động                          |
-| `user/pwd.h`                      | Khai báo hằng số và API liên quan               |
-| `user/pwd.c`                      | Kiểm tra đầu vào, đọc mật khẩu và xác thực hash |
-| `user/login.c`                    | Tích hợp cơ chế đọc mật khẩu hợp lệ             |
-| `user/su.c`                       | Tích hợp cơ chế đọc mật khẩu hợp lệ             |
-| `user/pwdtest.c`                  | Cập nhật kiểm thử xác thực                      |
-| `tests/sha256test.c`              | Kiểm thử thuật toán SHA-256                     |
-| `Makefile`                        | Tích hợp quá trình build                        |
-| `.gitignore`                      | Bỏ qua file được sinh tự động                   |
-| `docs/design/hashed-passwords.md` | Tài liệu thiết kế UGP-41                        |
-
-Không dự kiến thay đổi các file trong thư mục `kernel/`.
-
-Tên và vị trí module mới có thể được điều chỉnh trong quá trình triển khai để phù hợp với cấu trúc repository.
-
----
-
-## 12. Kế hoạch kiểm thử
-
-### 12.1. Kiểm thử thuật toán SHA-256
-
-| Mã    | Nội dung                       | Kết quả mong đợi       |
-| ----- | ------------------------------ | ---------------------- |
-| SHA01 | Băm chuỗi rỗng                 | Khớp test vector chuẩn |
-| SHA02 | Băm chuỗi `abc`                | Khớp test vector chuẩn |
-| SHA03 | Băm dữ liệu qua nhiều block    | Kết quả chính xác      |
-| SHA04 | Cùng mật khẩu và cùng salt     | Cùng giá trị hash      |
-| SHA05 | Cùng mật khẩu và khác salt     | Hash khác nhau         |
-| SHA06 | Cùng dữ liệu trên host và xv6  | Kết quả giống nhau     |
-| SHA07 | Dữ liệu tại các giới hạn block | Kết quả chính xác      |
-
-### 12.2. Kiểm thử giới hạn mật khẩu
-
-| Mã   | Nội dung                                    | Kết quả mong đợi                     |
-| ---- | ------------------------------------------- | ------------------------------------ |
-| PW01 | Mật khẩu rỗng                               | Từ chối                              |
-| PW02 | Mật khẩu hợp lệ dài 1 byte                  | Xác thực thành công nếu khớp         |
-| PW03 | Mật khẩu hợp lệ dài 255 byte                | Xác thực thành công nếu khớp         |
-| PW04 | Mật khẩu dài 256 byte                       | Từ chối                              |
-| PW05 | Mật khẩu dài hơn 256 byte                   | Từ chối toàn bộ                      |
-| PW06 | Mật khẩu đúng rồi nhấn Enter                | Xác thực thành công                  |
-| PW07 | Mật khẩu quá dài, sau đó nhập lại đúng      | Lần đầu thất bại, lần sau thành công |
-| PW08 | Mật khẩu chứa khoảng trắng đầu hoặc cuối    | Giữ nguyên khoảng trắng              |
-| PW09 | Host nhận mật khẩu rỗng                     | Báo lỗi                              |
-| PW10 | Host nhận mật khẩu quá dài                  | Báo lỗi                              |
-| PW11 | Mật khẩu đúng 255 byte kèm thêm một byte    | Từ chối, không cắt ngắn              |
-| PW12 | Mật khẩu chứa byte NUL bên trong            | Từ chối                              |
-| PW13 | Dữ liệu kết thúc bằng CRLF                  | Không đưa CRLF vào hash              |
-| PW14 | Mật khẩu khác nhau về chữ hoa và chữ thường | Phân biệt chính xác                  |
-| PW15 | Lỗi đọc hoặc EOF giữa dòng                  | Từ chối                              |
+Việc bảo vệ dữ liệu tiếp tục dựa trên mô hình DAC đã được triển khai từ các tuần trước.
 
-Các ca kiểm thử tại giới hạn 1 byte và 255 byte cần sử dụng tài khoản hoặc dữ liệu kiểm thử có mật khẩu tương ứng.
+Không thay đổi quyền `/etc/passwd` thành `0600` vì các chương trình tra cứu tài khoản của user thường cần đọc file này.
 
-Không thay đổi mật khẩu của các tài khoản mẫu chỉ để phục vụ các ca kiểm thử này.
+### 8.2. Tính bền vững dữ liệu
 
-### 12.3. Kiểm thử login
+Kế thừa kết quả của UGP-35:
 
-| Mã   | Nội dung                   | Kết quả mong đợi          |
-| ---- | -------------------------- | ------------------------- |
-| LG01 | Root nhập mật khẩu đúng    | Đăng nhập thành công      |
-| LG02 | Alice nhập mật khẩu đúng   | Đăng nhập thành công      |
-| LG03 | Carol nhập mật khẩu đúng   | Đăng nhập thành công      |
-| LG04 | Bob nhập mật khẩu đúng     | Đăng nhập thành công      |
-| LG05 | Nhập mật khẩu sai          | Từ chối                   |
-| LG06 | Username không tồn tại     | Từ chối                   |
-| LG07 | Mật khẩu rỗng              | Từ chối                   |
-| LG08 | Mật khẩu vượt giới hạn     | Từ chối                   |
-| LG09 | Nhập sai rồi nhập lại đúng | Đăng nhập thành công      |
-| LG10 | Thoát shell                | Quay về màn hình login    |
-| LG11 | Kiểm tra `whoami` và `id`  | Đúng username, UID và GID |
+- Không sinh lại salt hoặc mật khẩu băm mỗi lần khởi động xv6.
+- Không tạo lại `fs.img` khi thực hiện kiểm thử reboot với cùng filesystem.
+- File `etc/passwd` chỉ được sinh lại khi cần thiết trong quá trình build.
+- Dữ liệu tài khoản và metadata phải được giữ nguyên khi khởi động lại với cùng `fs.img`.
 
-### 12.4. Kiểm thử su
+Khi chuyển từ phiên bản mật khẩu thường sang phiên bản mật khẩu băm, cần tạo filesystem mới.
 
-| Mã   | Nội dung                                      | Kết quả mong đợi                   |
-| ---- | --------------------------------------------- | ---------------------------------- |
-| SU01 | User thường nhập đúng mật khẩu tài khoản đích | Chuyển tài khoản thành công        |
-| SU02 | User thường nhập sai mật khẩu                 | Từ chối                            |
-| SU03 | User thường nhập mật khẩu rỗng                | Từ chối                            |
-| SU04 | User thường nhập mật khẩu vượt giới hạn       | Từ chối                            |
-| SU05 | Root sử dụng su                               | Không yêu cầu mật khẩu             |
-| SU06 | Tài khoản đích không tồn tại                  | Từ chối                            |
-| SU07 | Thoát shell sau su                            | Quay về danh tính trước đó         |
-| SU08 | Xác thực thất bại                             | Không thay đổi danh tính shell gọi |
+Cần sao lưu dữ liệu cần thiết trước khi tạo lại filesystem vì dữ liệu chỉ tồn tại trong `fs.img` cũ có thể bị mất.
 
-### 12.5. Kiểm thử định dạng dữ liệu
+Không hỗ trợ tự động chuyển đổi filesystem cũ trong phạm vi UGP-41.
 
-| Mã   | Nội dung                               | Kết quả mong đợi      |
-| ---- | -------------------------------------- | --------------------- |
-| DB01 | Bản ghi salt$hash hợp lệ               | Đọc và xác thực được  |
-| DB02 | Salt thiếu ký tự                       | Từ chối               |
-| DB03 | Hash thiếu ký tự                       | Từ chối               |
-| DB04 | Salt chứa ký tự không phải hexadecimal | Từ chối               |
-| DB05 | Hash chứa ký tự không phải hexadecimal | Từ chối               |
-| DB06 | Thiếu dấu `$`                          | Từ chối               |
-| DB07 | Có nhiều dấu `$`                       | Từ chối               |
-| DB08 | Bản ghi chứa mật khẩu plaintext        | Từ chối xác thực      |
-| DB09 | Tra cứu username, UID, GID             | Hoạt động bình thường |
-| DB10 | Bản ghi được đọc qua nhiều lần read    | Phân tích chính xác   |
+### 8.3. Bảo vệ mật khẩu plaintext
 
-### 12.6. Kiểm thử filesystem image
+Mật khẩu plaintext chỉ được sử dụng trong quá trình tạo dữ liệu tài khoản trên host hoặc trong quá trình nhập và xác thực mật khẩu.
 
-| Mã   | Nội dung                                         | Kết quả mong đợi                                        |
-| ---- | ------------------------------------------------ | ------------------------------------------------------- |
-| FS01 | Build `fs.img`                                   | Thành công                                              |
-| FS02 | Đọc `/etc/passwd` trong xv6                      | Chỉ chứa salt và hash tại trường mật khẩu               |
-| FS03 | Kiểm tra `etc/passwd.in` trong xv6               | Không tồn tại                                           |
-| FS04 | Kiểm tra metadata `/etc/passwd`                  | UID 0, GID 0, mode 0644                                 |
-| FS05 | Khởi động lại QEMU với cùng image                | Đăng nhập bình thường                                   |
-| FS06 | So sánh salt và hash trước và sau reboot         | Không thay đổi                                          |
-| FS07 | Quét filesystem image tìm mật khẩu mẫu plaintext | Không tìm thấy chuỗi mật khẩu mẫu được nhúng nguyên văn |
-| FS08 | Dữ liệu host không hợp lệ                        | Build thất bại                                          |
+Không lưu mật khẩu plaintext trong `/etc/passwd` của xv6.
 
-### 12.7. Kiểm thử hồi quy
+Không ghi mật khẩu plaintext vào file log hoặc thông báo lỗi.
 
-Sau khi hoàn thành tích hợp, cần chạy các bài kiểm thử liên quan:
+Sau khi xác thực, cần xóa nội dung bộ đệm mật khẩu khi có thể.
 
-- `pwdtest`.
-- `usertests`.
-- Các bài kiểm thử quản lý danh tính.
-- Các bài kiểm thử phân quyền liên quan.
-- Kiểm tra format và CI.
+Cần rà soát các chương trình kiểm thử được đóng gói trong `fs.img`, đặc biệt là `pwdtest`, để tránh nhúng trực tiếp mật khẩu mẫu vào binary.
 
-Mục tiêu là đảm bảo việc thay đổi cơ chế xác thực không làm ảnh hưởng đến các chức năng đã triển khai.
+## 9. Các file dự kiến thay đổi
 
-Kết quả kiểm thử hồi quy phải được thành viên phụ trách xác nhận trước khi merge.
+| File                              | Nội dung                                                        |
+| --------------------------------- | --------------------------------------------------------------- |
+| `user/sha256.c`                   | Cài đặt SHA-256 dùng chung cho host và xv6                      |
+| `user/sha256.h`                   | Khai báo API SHA-256                                            |
+| `user/pwd.c`                      | Thay đổi cơ chế xác thực và kiểm tra mật khẩu                   |
+| `user/pwd.h`                      | Bổ sung khai báo hoặc hằng số phục vụ kiểm tra mật khẩu nếu cần |
+| `user/login.c`                    | Cập nhật cơ chế đọc và xử lý mật khẩu đầu vào nếu cần           |
+| `user/su.c`                       | Cập nhật cơ chế đọc và xử lý mật khẩu đầu vào nếu cần           |
+| `user/pwdtest.c`                  | Cập nhật fixture và bổ sung test xác thực                       |
+| `tools/genpasswd.c`               | Công cụ sinh mật khẩu băm trên host                             |
+| `etc/passwd.in`                   | Dữ liệu tài khoản mẫu                                           |
+| `etc/passwd`                      | File mật khẩu băm được sinh tự động                             |
+| `Makefile`                        | Tích hợp build công cụ và dữ liệu tài khoản                     |
+| `.gitignore`                      | Bỏ qua các file được sinh tự động                               |
+| `docs/design/api.md`              | Cập nhật đặc tả trường mật khẩu và API xác thực                 |
+| `docs/design/usage.md`            | Cập nhật hướng dẫn sử dụng nếu cần                              |
+| `docs/design/hashed-passwords.md` | Tài liệu thiết kế UGP-41                                        |
 
----
+Các file kiểm thử khác có chứa dữ liệu mật khẩu thường sẽ được rà soát trong quá trình triển khai.
 
-## 13. Yêu cầu bảo mật và giới hạn
+Không dự kiến thay đổi `kernel/`.
 
-### 13.1. Không lưu mật khẩu plaintext trong filesystem image
+Chỉ thay đổi `login.c`, `su.c` hoặc `pwd.h` khi cơ chế đọc và kiểm tra mật khẩu hiện tại chưa đáp ứng các quy định tại mục 4.4.
 
-Sau khi triển khai:
+## 10. Kế hoạch kiểm thử
 
-- `/etc/passwd` chỉ chứa salt và hash tại trường mật khẩu.
-- `etc/passwd.in` không được đưa vào filesystem image.
-- Không ghi mật khẩu plaintext vào file log.
-- Không in mật khẩu plaintext trong thông báo lỗi.
-- Không nhúng trực tiếp mật khẩu mẫu vào các chương trình được đưa vào `fs.img`.
+### 10.1. Kiểm thử thuật toán và dữ liệu
 
-Cần rà soát `user/pwdtest.c` vì các chuỗi mật khẩu mẫu hoặc dữ liệu fixture plaintext được khai báo trực tiếp trong mã nguồn có thể xuất hiện trong binary sau khi biên dịch.
+| Mã test | Nội dung                                         | Kết quả mong đợi         |
+| ------- | ------------------------------------------------ | ------------------------ |
+| HP01    | SHA-256 với chuỗi rỗng                           | Khớp giá trị chuẩn       |
+| HP02    | SHA-256 với chuỗi `abc`                          | Khớp giá trị chuẩn       |
+| HP03    | So sánh kết quả trên host và xv6                 | Hai kết quả giống nhau   |
+| HP04    | Cùng mật khẩu, khác salt                         | Giá trị băm khác nhau    |
+| HP05    | Kiểm tra định dạng `salt$hash`                   | Đúng độ dài và định dạng |
+| HP06    | Salt hoặc hash sai định dạng                     | Xác thực thất bại        |
+| HP07    | Trường mật khẩu dạng văn bản thuần               | Xác thực thất bại        |
+| HP08    | Dữ liệu đầu vào công cụ sinh passwd không hợp lệ | Build báo lỗi            |
 
-Các chương trình kiểm thử được đưa vào filesystem image phải tránh nhúng nguyên văn mật khẩu mẫu. Có thể sử dụng dữ liệu kiểm thử riêng hoặc chuyển các bài kiểm thử cần plaintext cố định sang môi trường host.
+Kiểm thử SHA-256 với chuỗi rỗng nhằm xác minh tính chính xác của thuật toán, không đồng nghĩa với việc cho phép sử dụng mật khẩu rỗng.
 
-Việc kiểm tra `/etc/passwd` là bắt buộc. Việc quét toàn bộ `fs.img` là bước kiểm tra bổ sung nhằm phát hiện chuỗi mật khẩu mẫu bị nhúng ngoài ý muốn.
+Cần kiểm tra thêm dữ liệu có độ dài tại các giới hạn block của SHA-256 và dữ liệu được xử lý qua nhiều lần cập nhật.
 
-### 13.2. Bảo vệ dữ liệu trong bộ nhớ
+### 10.2. Kiểm thử chức năng
 
-Mật khẩu plaintext chỉ được giữ trong bộ nhớ trong thời gian cần thiết để xác thực.
+| Mã test | Nội dung                            | Kết quả mong đợi              |
+| ------- | ----------------------------------- | ----------------------------- |
+| HP09    | Login đúng mật khẩu                 | Thành công                    |
+| HP10    | Login sai mật khẩu                  | Bị từ chối                    |
+| HP11    | Login user không tồn tại            | Bị từ chối                    |
+| HP12    | Thoát shell sau login               | Quay lại login                |
+| HP13    | Su từ user thường với mật khẩu đúng | Thành công                    |
+| HP14    | Su từ user thường với mật khẩu sai  | Bị từ chối                    |
+| HP15    | Su từ real root                     | Giữ đúng quy tắc hiện tại     |
+| HP16    | Thoát shell sau su                  | Quay về định danh trước đó    |
+| HP17    | Chạy whoami và id                   | Thông tin định danh chính xác |
 
-Sau khi xác thực:
+### 10.3. Kiểm thử thư viện passwd
 
-- Xóa nội dung bộ đệm mật khẩu khi có thể.
-- Không lưu mật khẩu plaintext trong biến toàn cục.
-- Không truyền mật khẩu qua tham số dòng lệnh nếu không cần thiết.
-- Không ghi mật khẩu vào file tạm trong xv6.
+Giữ nguyên các ca kiểm thử của UGP-18:
 
-### 13.3. Giới hạn của SHA-256
+- Tra cứu root, alice, carol và bob.
+- Tra cứu tài khoản theo tên.
+- Tra cứu tài khoản theo UID/GID.
+- Tra cứu tài khoản không tồn tại.
+- Xử lý dữ liệu sai định dạng.
+- Xử lý dòng dài bị chia giữa nhiều lần `read()`.
 
-SHA-256 là thuật toán băm nhanh, không phải thuật toán chuyên dụng để lưu trữ mật khẩu.
+Bổ sung các ca kiểm thử:
 
-Salt giúp hạn chế việc sử dụng bảng tra cứu tính trước, nhưng không ngăn được hoàn toàn các cuộc tấn công dò mật khẩu.
+- Xác thực mật khẩu đúng.
+- Xác thực mật khẩu sai.
+- Xác thực mật khẩu rỗng.
+- Xác thực mật khẩu vượt giới hạn.
+- Xác thực dữ liệu băm không hợp lệ.
+- Xác thực khi con trỏ tài khoản hoặc mật khẩu bằng `NULL`.
 
-Do `/etc/passwd` vẫn có mode 0644, người dùng có thể đọc salt và hash để thực hiện dò mật khẩu ngoại tuyến.
+Cập nhật fixture trong `pwdtest` để tương thích với định dạng mới.
 
-Các hệ thống thực tế thường sử dụng thuật toán chuyên dụng như:
+Tuân theo quy ước in kết quả kiểm thử của nhóm:
 
-- Argon2id.
-- bcrypt.
-- scrypt.
-- PBKDF2.
+```text
+PASS: <noi dung>
+FAIL: <noi dung>
+```
 
-UGP-41 sử dụng Salted SHA-256 vì phù hợp với phạm vi học tập, thời gian triển khai và môi trường xv6.
+Dòng tổng kết:
 
-Không xem cơ chế này là giải pháp lưu trữ mật khẩu đạt tiêu chuẩn bảo mật của hệ thống production.
+```text
+pwdtest: ALL PASSED
+```
 
-### 13.4. Giới hạn của môi trường console
+Hoặc:
 
-Mật khẩu nhập từ console có thể vẫn được hiển thị trên màn hình do cơ chế echo hiện tại của xv6.
-
-Việc ẩn mật khẩu không thuộc phạm vi UGP-41.
-
-Do đó, UGP-41 cải thiện cách lưu trữ và xác thực mật khẩu, nhưng chưa giải quyết toàn bộ vấn đề bảo mật trong quá trình nhập mật khẩu.
-
-### 13.5. Giới hạn của dữ liệu trên host
-
-File `etc/passwd.in` vẫn chứa mật khẩu mẫu dưới dạng plaintext để phục vụ quá trình build.
-
-Do đó:
-
-- Chỉ sử dụng mật khẩu mẫu của đồ án.
-- Không đưa mật khẩu thật vào file này.
-- Không sử dụng mật khẩu cá nhân hoặc mật khẩu của hệ thống thực tế.
-
-Yêu cầu không lưu plaintext được áp dụng cho filesystem image của xv6, không có nghĩa là toàn bộ repository không còn chứa mật khẩu mẫu.
-
-### 14. Kết quả mong đợi
-
-Sau khi hoàn thành, hệ thống xv6 có khả năng lưu trữ và xác thực mật khẩu bằng Salted SHA-256 thay cho cơ chế lưu mật khẩu plaintext.
-
-Cơ chế mới đảm bảo:
-
-- Mỗi tài khoản sử dụng salt riêng.
-- Mật khẩu được kiểm tra hợp lệ trước khi băm.
-- Mật khẩu rỗng và mật khẩu vượt giới hạn bị từ chối.
-- Ký tự xuống dòng không được tính vào mật khẩu.
-- Login và su sử dụng chung cơ chế xác thực.
-- Thông tin tài khoản và cơ chế phân quyền hiện tại được giữ nguyên.
-- Không yêu cầu thay đổi kernel.
-
+```text
+pwdtest: FAILED
+```
+
+### 10.4. Kiểm thử filesystem và phân quyền
+
+| Mã test | Nội dung                                    | Kết quả mong đợi                                     |
+| ------- | ------------------------------------------- | ---------------------------------------------------- |
+| HP18    | Kiểm tra `/etc/passwd`                      | Chỉ lưu salt và hash tại trường mật khẩu             |
+| HP19    | Kiểm tra metadata `/etc/passwd`             | Mode 0644, UID/GID 0/0                               |
+| HP20    | User thường đọc `/etc/passwd`               | Thành công                                           |
+| HP21    | User thường ghi `/etc/passwd`               | Bị từ chối                                           |
+| HP22    | User thường xóa hoặc thay thế `/etc/passwd` | Bị từ chối                                           |
+| HP23    | Reboot với cùng `fs.img`                    | Salt, hash và metadata không đổi                     |
+| HP24    | Kiểm tra mật khẩu thường trong `fs.img`     | Không còn mật khẩu thường theo phạm vi đã thống nhất |
+
+Cần rà soát cả các chương trình kiểm thử được đóng gói trong `fs.img`, tránh để dữ liệu mật khẩu thường tồn tại trong các binary kiểm thử.
+
+Các mật khẩu mẫu phục vụ kiểm thử trên host có thể tiếp tục được lưu trong `etc/passwd.in` nhưng không được đóng gói trực tiếp vào filesystem.
+
+### 10.5. Kiểm thử quy định mật khẩu đầu vào
+
+| Mã test | Nội dung                                      | Kết quả mong đợi                        |
+| ------- | --------------------------------------------- | --------------------------------------- |
+| HP25    | Nhập mật khẩu rỗng                            | Xác thực thất bại                       |
+| HP26    | Mật khẩu đúng dài 1 byte                      | Xác thực thành công                     |
+| HP27    | Mật khẩu đúng dài 255 byte                    | Xác thực thành công tại tầng xác thực   |
+| HP28    | Mật khẩu dài 256 byte                         | Bị từ chối                              |
+| HP29    | Mật khẩu vượt giới hạn rồi đăng nhập lại đúng | Lần đầu thất bại, lần sau thành công    |
+| HP30    | Mật khẩu đúng rồi nhấn Enter                  | Thành công, không băm ký tự xuống dòng  |
+| HP31    | Mật khẩu đúng dài 255 byte kèm thêm một byte  | Bị từ chối, không cắt ngắn              |
+| HP32    | Genpasswd nhận mật khẩu rỗng                  | Build báo lỗi                           |
+| HP33    | Genpasswd nhận mật khẩu vượt giới hạn         | Build báo lỗi                           |
+| HP34    | Mật khẩu chứa khoảng trắng đầu hoặc cuối      | Giữ nguyên khoảng trắng                 |
+| HP35    | Mật khẩu khác nhau về chữ hoa và chữ thường   | Phân biệt chính xác                     |
+| HP36    | Dữ liệu nhập chứa byte NUL bên trong          | Bị từ chối                              |
+| HP37    | Dòng nhập kết thúc bằng CRLF                  | Không đưa CRLF vào dữ liệu băm          |
+| HP38    | Lỗi đọc hoặc EOF giữa dòng nhập               | Xác thực thất bại                       |
+| HP39    | Nhập mật khẩu dài qua console xv6             | Không xác thực bằng dữ liệu bị cắt ngắn |
+
+Các ca kiểm thử giới hạn độ dài được thực hiện với dữ liệu kiểm thử phù hợp.
+
+Không thay đổi mật khẩu của các tài khoản mẫu hiện tại chỉ để thực hiện các ca kiểm thử này.
+
+Các quy định về mật khẩu phải được kiểm tra đối với cả `login` và `su` khi yêu cầu mật khẩu.
+
+Riêng các ca kiểm thử mật khẩu dài 255 byte cần kiểm tra tại tầng xác thực và kiểm tra riêng khả năng nhập dữ liệu qua console.
+
+Đối với `su`, sau khi xác thực thất bại, phải kiểm tra shell gọi chương trình vẫn giữ nguyên danh tính trước đó.
+
+### 10.6. Kiểm thử hồi quy
+
+- Chạy `make fmt` trước khi mở Pull Request.
+- Kiểm tra quá trình build kernel và filesystem.
+- Chạy `pwdtest`.
+- Kiểm tra `login` và `su` trên QEMU.
+- Chạy `usertests` với quyền root.
+- Chạy `grind` khoảng 5 phút.
+- Kiểm tra CI.
+
+Tiêu chí hồi quy:
+
+- `usertests`: ALL TESTS PASSED.
+- `grind`: không xảy ra panic trong thời gian kiểm thử.
+- CI chạy thành công.
+
+Phần kiểm thử hồi quy do thành viên được phân công thực hiện theo kế hoạch của nhóm.
+
+Các kết quả thực tế được lưu tại:
+
+```text
+docs/weekly/W06/evidence/
+```
+
+Các ca chưa chạy không được đánh dấu PASS.
+
+## 11. Hạn chế và rủi ro
+
+- SHA-256 có muối được sử dụng trong phạm vi bài tập hệ điều hành, không phải thuật toán lưu trữ mật khẩu chuyên dụng cho hệ thống thực tế.
+- SHA-256 có tốc độ tính toán cao nên vẫn có nguy cơ bị dò mật khẩu ngoại tuyến.
+- Salt giúp hạn chế các bảng tra cứu giá trị băm được tính trước nhưng không ngăn chặn hoàn toàn việc dò mật khẩu.
+- Các hệ thống thực tế nên sử dụng thuật toán chuyên dụng như Argon2id.
+- Mật khẩu mẫu vẫn tồn tại trong dữ liệu kiểm thử trên host và lịch sử Git.
+- Mật khẩu nhập trên console xv6 vẫn hiển thị trên màn hình.
+- Giới hạn bộ đệm console có thể ảnh hưởng đến khả năng nhập mật khẩu dài. Cần kiểm chứng khả năng xử lý thực tế trước khi hoàn thiện cơ chế đọc mật khẩu.
+- Không triển khai chức năng đổi mật khẩu hoặc quản lý tài khoản mới trong UGP-41.
+- Không hỗ trợ chuyển đổi tự động filesystem cũ.
+- Việc bảo vệ `/etc/passwd` phụ thuộc vào tính chính xác của cơ chế phân quyền hiện tại.
+
+## 12. Tiêu chí hoàn thành
+UGP-41 được xem là hoàn thành khi:
+
+- Tài liệu thiết kế được nhóm thống nhất.
+- SHA-256 được tự triển khai bằng C và sử dụng chung cho host và xv6.
+- Mỗi tài khoản có salt riêng.
+- Trường mật khẩu có định dạng `salt$hash`.
+- Công cụ sinh `etc/passwd` được tích hợp vào quá trình build.
+- Login và su sử dụng chung hàm `pwd_authenticate()`.
+- Mật khẩu có độ dài hợp lệ từ 1 đến 255 byte tại tầng xác thực.
+- Mật khẩu rỗng bị từ chối.
+- Mật khẩu vượt quá giới hạn bị từ chối toàn bộ.
+- Không tự động cắt ngắn mật khẩu để xác thực.
+- Dữ liệu nhập vượt giới hạn được xử lý và không ảnh hưởng đến lần nhập tiếp theo.
+- Ký tự xuống dòng do nhấn Enter không được tính vào mật khẩu.
+- Công cụ host và xv6 áp dụng thống nhất quy định kiểm tra mật khẩu.
+- Giới hạn và khả năng xử lý mật khẩu qua console được kiểm chứng.
+- Mật khẩu đúng được chấp nhận, mật khẩu sai bị từ chối.
+- `/etc/passwd` không còn mật khẩu dạng văn bản thuần.
+- Kiểm tra `fs.img` đạt yêu cầu đã thống nhất.
+- Các API tra cứu tài khoản và chức năng phân quyền hiện tại vẫn hoạt động.
+- `pwdtest` và `usertests` chạy thành công.
+- `grind` chạy khoảng 5 phút không xảy ra panic.
+- Pull Request được review và CI chạy thành công.
+- Hoàn thành kiểm thử hồi quy sau merge.
