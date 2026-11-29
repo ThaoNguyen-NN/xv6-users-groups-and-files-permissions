@@ -1,4 +1,4 @@
-# W07 - Rà soát quyền: lỗi phát hiện và sửa
+# W06 - Rà soát quyền: lỗi phát hiện và sửa
 
 ## 1. Phạm vi
 
