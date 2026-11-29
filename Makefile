@@ -169,7 +169,8 @@ UPROGS=\
 	$U/_chown\
         $U/_su\
 	$U/_persisttest\
-	$U/_accesstest
+	$U/_accesstest\
+        $U/_negtest
 PERM_FIXTURES = $U/_perm600 $U/_perm644 $U/_perm755
 
 $(PERM_FIXTURES): $U/_echo
