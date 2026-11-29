@@ -209,6 +209,12 @@ has_permission(struct inode *ip, int requested)
 {
   struct proc *p = myproc();
 
+  // Root can search directories regardless of execute bits.
+  // Regular files still require an execute bit for exec.
+  if (p->uid == 0 && ip->type == T_DIR && requested > 0 &&
+      (requested & ~7) == 0)
+    return 1;
+
   return check_permission(ip->mode, ip->uid, ip->gid, p->uid, p->gid,
                           requested);
 }
