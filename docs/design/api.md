@@ -261,3 +261,54 @@ Kiểm tra quyền tạo file mới trong `create()` thuộc UGP-25. Kiểm tra 
 - Sử dụng `user/ugp23test.c` để kiểm thử thao tác được phép và bị từ chối với user thường.
 
 Kết quả kiểm thử thực tế được lưu trong `docs/weekly/W04/evidence/`. Các trường hợp chưa được kiểm thử không được tính là PASS.
+
+
+## Bit setuid và quy tắc ghi/chown (UGP-36)
+
+### 1. Bit setuid
+
+- Bit setuid là `04000` trong `mode`. `chmod` giữ `mode & 04777`: 9 bit quyền và bit setuid. Bit setgid (`02000`) và sticky (`01000`) không được hỗ trợ và bị bỏ khi `chmod`.
+- Ai đặt được: root hoặc chủ file (cùng quy tắc với `chmod`).
+
+### 2. Khi nào setuid có tác dụng
+
+`kexec()` chỉ áp dụng setuid khi `exec` thành công:
+
+| Điều kiện | Kết quả |
+|---|---|
+| File có bit setuid và process có quyền thực thi, nạp ELF thành công | `uid` của process = chủ file. `ruid` và `gid` giữ nguyên |
+| File có bit setuid nhưng process không có quyền thực thi | `exec` thất bại, `uid` không đổi |
+| File có bit setuid nhưng không phải ELF hoặc nạp lỗi | `exec` thất bại, `uid` không đổi |
+| File không có bit setuid | `uid` không đổi |
+
+`ruid` cho biết người gọi thật (dùng trong `su`). `setuid()` gọi bởi process có `uid` 0 đặt cả `uid` lẫn `ruid`.
+
+### 3. Khi nào bit setuid bị xóa
+
+| Thao tác | Ai thực hiện | Bit setuid |
+|---|---|---|
+| `chown` | root (chỉ root được chown) | bị xóa, 9 bit quyền giữ nguyên |
+| `write` vào file | process có `uid` khác 0 (kể cả chủ file) | bị xóa, 9 bit quyền giữ nguyên |
+| `open` với `O_TRUNC` | process có `uid` khác 0 | bị xóa |
+| `write` hoặc `O_TRUNC` | root (`uid` 0) | giữ nguyên |
+| `chmod` | root hoặc chủ file | đặt theo `mode & 04777` |
+
+Lý do: file đổi chủ hoặc bị người khác sửa nội dung thì không được tiếp tục chạy với quyền của chủ cũ.
+
+### 4. Quy tắc cho root và thư mục
+
+Root được tìm kiếm và sửa mọi thư mục dù thư mục không có bit execute. Quy tắc "root phải có ít nhất một bit execute" (`0111`) chỉ áp dụng khi `exec` một file. `namex`, `chdir`, `create`, `unlink` và `link` cùng dùng quy tắc này (`dir_permission()` trong `sysfile.c`).
+
+### 5. `link` kiểm tra quyền
+
+`link(old, new)` cần quyền WRITE và SEARCH trên thư mục sẽ chứa tên mới `new`, giống `create` và `unlink`.
+
+### 6. Kiểm thử
+
+Chương trình `user/negtest.c`, chạy bằng root: `negtest`. Dòng cuối `negtest: ALL PASSED` hoặc `negtest: FAILED`. Gồm các ca âm của `link`, `chmod`, `chown`, các quy tắc xóa bit setuid, và `exec` (quyền thực thi, chủ file setuid, `exec` thất bại không đổi `uid`).
+
+### 7. Hạn chế đã biết
+
+- Không có sticky bit: ai có quyền ghi trên thư mục chung đều xóa được file của người khác.
+- Không có setgid, euid riêng hoặc saved uid. `sys_setuid` đi một chiều.
+- `mknod` do user thường vẫn tạo được file thiết bị (mode 0666).

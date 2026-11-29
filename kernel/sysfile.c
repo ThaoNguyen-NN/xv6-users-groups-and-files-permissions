@@ -1,8 +1,6 @@
-//
 // File-system system calls.
 // Mostly argument checking, since we don't trust
 // user code, and calls into file.c and fs.c.
-//
 
 #include "types.h"
 #include "riscv.h"
@@ -17,6 +15,7 @@
 #include "fcntl.h"
 #include "perm.h"
 
+static int dir_permission(struct inode *dp, int requested);
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
 static int
@@ -163,6 +162,12 @@ sys_link(void)
     iunlockput(dp);
     goto bad;
   }
+  // The directory that receives the new name needs WRITE and SEARCH,
+  // exactly like create() and unlink().
+  if (!dir_permission(dp, PERM_WRITE | PERM_EXEC)) {
+    iunlockput(dp);
+    goto bad;
+  }
   if (dp->dev != ip->dev || dirlink(dp, name, ip->inum) < 0) {
     iunlockput(dp);
     goto bad;
@@ -213,6 +218,18 @@ has_permission(struct inode *ip, int requested)
   return check_permission(ip->mode, ip->uid, ip->gid, p->uid, p->gid,
                           requested);
 }
+// Permission check for a directory. Root may search and modify any
+// directory, even one without an execute bit, as namex() already allows.
+// (check_permission() alone would deny root when mode has no 0111 bit,
+// which is the rule meant for executing regular files.)
+// The caller must lock dp.
+static int
+dir_permission(struct inode *dp, int requested)
+{
+  if (myproc()->uid == 0)
+    return 1;
+  return has_permission(dp, requested);
+}
 uint64
 sys_unlink(void)
 {
@@ -233,7 +250,7 @@ sys_unlink(void)
   ilock(dp);
 
   // Check WRITE and SEARCH on parent directory.
-  if (!has_permission(dp, PERM_WRITE | PERM_EXEC))
+  if (!dir_permission(dp, PERM_WRITE | PERM_EXEC))
     goto bad;
 
   // Cannot unlink "." or "..".
@@ -304,8 +321,8 @@ create(char *path, short type, short major, short minor)
     iunlockput(ip);
     return 0;
   }
-  // Check write and search permissions on parent directory.
-  if (!has_permission(dp, PERM_WRITE | PERM_EXEC)) {
+  // Check write and execute permissions on parent directory.
+  if (!dir_permission(dp, PERM_WRITE | PERM_EXEC)) {
     iunlockput(dp);
     return 0;
   }
@@ -444,7 +461,10 @@ sys_open(void)
   f->writable = (omode & O_WRONLY) || (omode & O_RDWR);
 
   if ((omode & O_TRUNC) && ip->type == T_FILE) {
-    itrunc(ip);
+    if (myproc()->uid !=
+        0) //khi người dùng không phải root cắt ngắn tệp sẽ xóa bit setuid
+      ip->mode &= ~04000;
+    itrunc(ip); //gọi iupdate() lưu inode, gồm mode
   }
 
   iunlock(ip);
@@ -502,7 +522,7 @@ sys_chdir(void)
     return -1;
   }
   ilock(ip);
-  if (ip->type != T_DIR || !has_permission(ip, PERM_EXEC)) {
+  if (ip->type != T_DIR || !dir_permission(ip, PERM_EXEC)) {
     iunlockput(ip);
     end_op();
     return -1;
@@ -642,6 +662,7 @@ sys_chown(void)
   ilock(ip);
   ip->uid = uid;
   ip->gid = gid;
+  ip->mode &= ~04000; //chủ mới không kế thừa bit setuid của chủ cũ
   iupdate(ip);
   iunlockput(ip);
   end_op();
