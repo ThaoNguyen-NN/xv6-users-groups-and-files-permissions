@@ -225,6 +225,31 @@ check-qemu-version:
 		exit 1; \
 	fi
 
+# make test        : run every test of the group, one QEMU per test.
+# make test-quick  : same without the two slow ones (usertests, crash).
+# Prints PASS/FAIL per test and a summary line. The log of each test is in
+# test-<name>.log (make clean removes it); the tail of a failing log is shown.
+TESTS_FAST = pwdtest uidtest metatest createtest ugp23test ugp36test \
+	accesstest negtest persistence login su chmod_chown
+TESTS_ALL = usertests crash $(TESTS_FAST)
+
+.PHONY: test test-quick
+test: TEST_LIST = $(TESTS_ALL)
+test-quick: TEST_LIST = $(TESTS_FAST)
+test test-quick: $K/kernel fs.img
+	@pass=0; fail=0; failed=""; \
+	for t in $(TEST_LIST); do \
+	  if ./test-xv6.py "^test_$$t\$$" > test-$$t.log 2>&1; then \
+	    echo "PASS: $$t"; pass=$$((pass+1)); \
+	  else \
+	    echo "FAIL: $$t (log: test-$$t.log)"; \
+	    tail -n 20 test-$$t.log | sed 's/^/    | /'; \
+	    fail=$$((fail+1)); failed="$$failed $$t"; \
+	  fi; \
+	done; \
+	echo "=== make test: $$pass passed, $$fail failed ==="; \
+	if [ $$fail -ne 0 ]; then echo "FAILED:$$failed"; exit 1; fi
+
 .PHONY: fmt
 fmt:
 	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c)
