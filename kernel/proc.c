@@ -607,6 +607,7 @@ int
 kkill(int pid)
 {
   struct proc *p;
+  struct proc *me = myproc();
 
   if (pid == 0)
     return -1;
@@ -614,6 +615,11 @@ kkill(int pid)
   for (p = proc; p < &proc[NPROC]; p++) {
     acquire(&p->lock);
     if (p->pid == pid) {
+      // chỉ root hoặc cùng người dùng (ruid) mới được kill
+      if (me->uid != 0 && me->ruid != p->ruid) {
+        release(&p->lock);
+        return -1;
+      }
       p->killed = 1;
       if (p->state == SLEEPING) {
         // Wake process from sleep().

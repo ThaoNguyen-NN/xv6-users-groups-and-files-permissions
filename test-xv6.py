@@ -310,6 +310,12 @@ def test_negtest():
     q.monitor("^negtest: ALL PASSED", timeout=60)
     q.stop()
 
+def test_privtest():
+    q = QEMU.start_shell(True)
+    q.cmd("privtest\n")
+    q.monitor("^privtest: ALL PASSED", timeout=60)
+    q.stop()
+
 def test_createtest():
     q = QEMU.start_shell(True)
     q.cmd("createtest\n")

@@ -176,8 +176,9 @@ UPROGS=\
 	$U/_chown\
         $U/_su\
 	$U/_persisttest\
-  $U/_negtest\
-  $U/_ugp36test\
+        $U/_negtest\
+        $U/_ugp36test\
+        $U/_privtest\
 	$U/_accesstest
 PERM_FIXTURES = $U/_perm000 $U/_perm600 $U/_perm640 $U/_perm644 $U/_perm755 $U/_perm4755
 
@@ -237,7 +238,7 @@ check-qemu-version:
 # Prints PASS/FAIL per test and a summary line. The log of each test is in
 # test-<name>.log (make clean removes it); the tail of a failing log is shown.
 TESTS_FAST = pwdtest uidtest metatest createtest ugp23test ugp36test \
-	accesstest negtest persistence login su chmod_chown
+	accesstest negtest persistence login su chmod_chown privtest
 TESTS_ALL = usertests crash $(TESTS_FAST)
 
 .PHONY: test test-quick
