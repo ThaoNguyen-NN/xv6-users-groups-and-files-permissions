@@ -8,7 +8,24 @@
 
 import argparse, os, inspect, re, signal, subprocess, sys, time
 from subprocess import run
+# Doc mat khau mau tu mot nguon du lieu duy nhat.
+def load_passwords():
+    passwords = {}
 
+    with open("etc/passwd.in", "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\r\n")
+
+            if not line or line.startswith("#"):
+                continue
+
+            name, password, uid, gid = line.split(":")
+            passwords[name] = password
+
+    return passwords
+
+
+PASSWORDS = load_passwords()
 sys.stdout.reconfigure(line_buffering=True)
 
 parser = argparse.ArgumentParser()
@@ -73,8 +90,7 @@ class QEMU(object):
         self.cmd("root\n")
 
         self.monitor(r'Password:', timeout=10)
-        self.cmd("root123\n")
-
+        self.cmd(PASSWORDS["root"] + "\n")
         self.monitor(r'\$ ', timeout=10)
 
     @classmethod
@@ -321,7 +337,7 @@ def test_login():
     send(q, "wrongpassword\n", r'Login incorrect')
     q.expect_new(r'login:', logins)
     send(q, "alice\n", r'Password:')
-    send(q, "alice123\n", r'\$ ')
+    send(q, PASSWORDS["alice"] + "\n", r'\$ ')
     step(q, "whoami\n", r'^alice \(uid=1000 gid=100\)')
     q.stop()
 
@@ -335,7 +351,7 @@ def test_su():
 
     # Bob cần nhập mật khẩu
     send(q, "su bob\n", r'Password:')
-    send(q, "bob123\n", r'\$ ')
+    send(q, PASSWORDS["bob"] + "\n", r'\$ ')
     step(q, "whoami\n", r'^bob \(uid=1002 gid=200\)')
 
     # Carol cần nhập mật khẩu, từ chối mật khẩu sai

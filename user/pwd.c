@@ -3,6 +3,7 @@
 #include "kernel/fcntl.h"
 #include "user/user.h"
 #include "pwd.h"
+#include "sha256.h"
 
 #define PASSWD_FILE "/etc/passwd"
 #define LINE_MAX    512
@@ -135,9 +136,10 @@ lookup(int type, const char *name, int id)
     for (i = 0; i < n; i++) {
       char c = block[i];
 
-      if (c == '\r')
+      if (c == '\r' || c == '\0') {
+        too_long = 1;
         continue;
-
+      }
       if (c == '\n') {
         if (!too_long) {
           line[used] = '\0';
@@ -205,16 +207,172 @@ getpwgid(int gid)
 
   return lookup(2, 0, gid);
 }
+
+// Convert one lowercase hexadecimal character.
+static int
+hex_value(char c)
+{
+  if (c >= '0' && c <= '9')
+    return c - '0';
+
+  if (c >= 'a' && c <= 'f')
+    return c - 'a' + 10;
+
+  return -1;
+}
+
+// Decode hexadecimal characters into raw bytes.
+static int
+decode_hex(const char *hex, unsigned char *out, int len)
+{
+  int i;
+  int high, low;
+
+  for (i = 0; i < len; i++) {
+    high = hex_value(hex[i * 2]);
+    low = hex_value(hex[i * 2 + 1]);
+
+    if (high < 0 || low < 0)
+      return -1;
+
+    out[i] = (unsigned char)((high << 4) | low);
+  }
+
+  return 0;
+}
+
+// Clear sensitive temporary data.
+void
+pwd_clear_sensitive(void *buf, unsigned int len)
+{
+  volatile unsigned char *p = buf;
+
+  while (len > 0) {
+    *p++ = 0;
+    len--;
+  }
+}
+
+// Return 0 on success, -1 on EOF/error,
+// -2 on empty, oversized or invalid input.
+int
+pwd_read_line(char *buf, int max)
+{
+  char c;
+  int n = 0;
+  int invalid = 0;
+  int pending_cr = 0;
+
+  if (buf == 0 || max < 2)
+    return -2;
+
+  pwd_clear_sensitive(buf, max);
+
+  for (;;) {
+    int r = read(0, &c, 1);
+
+    if (r <= 0) {
+      pwd_clear_sensitive(buf, max);
+      return -1;
+    }
+
+    if (c == '\n') {
+      if (invalid || n == 0) {
+        pwd_clear_sensitive(buf, max);
+        return -2;
+      }
+
+      buf[n] = '\0';
+      return 0;
+    }
+
+    // A CR is accepted only before LF.
+    if (pending_cr)
+      invalid = 1;
+
+    if (c == '\r') {
+      pending_cr = 1;
+      continue;
+    }
+
+    // Reject embedded NUL bytes.
+    if (c == '\0') {
+      invalid = 1;
+      continue;
+    }
+
+    // Drain the entire line on overflow.
+    if (n < max - 1)
+      buf[n++] = c;
+    else
+      invalid = 1;
+  }
+}
+// Authenticate using SHA256(salt || password).
 int
 pwd_authenticate(const struct passwd *user, const char *password)
 {
+  SHA256_CTX ctx;
+
+  unsigned char salt[PWD_SALT_SIZE];
+  unsigned char expected[PWD_HASH_SIZE];
+  unsigned char actual[PWD_HASH_SIZE];
+
+  unsigned int password_len = 0;
+  unsigned int field_len = 0;
+  unsigned int diff = 0;
+  int i;
+
   if (user == 0 || password == 0)
     return -1;
 
-  if (strcmp(user->pw_passwd, password) == 0)
-    return 0;
+  // Reject empty, oversized or invalid passwords.
+  while (password_len < PWD_PASS_MAX && password[password_len] != '\0') {
+    if (password[password_len] == '\r' || password[password_len] == '\n')
+      return -1;
 
-  return -1;
+    password_len++;
+  }
+
+  if (password_len == 0 || password_len >= PWD_PASS_MAX)
+    return -1;
+
+  // Validate the exact salt$hash format.
+  while (field_len < PWD_PASS_MAX && user->pw_passwd[field_len] != '\0')
+    field_len++;
+
+  if (field_len != PWD_HASH_FIELD_LEN)
+    return -1;
+
+  if (user->pw_passwd[PWD_SALT_HEX_LEN] != '$')
+    return -1;
+
+  // Decode the salt and expected hash.
+  if (decode_hex(user->pw_passwd, salt, PWD_SALT_SIZE) < 0)
+    return -1;
+
+  if (decode_hex(user->pw_passwd + PWD_SALT_HEX_LEN + 1, expected,
+                 PWD_HASH_SIZE) < 0)
+    return -1;
+
+  // Hash the raw salt followed by the password.
+  sha256_init(&ctx);
+
+  sha256_update(&ctx, salt, PWD_SALT_SIZE);
+
+  sha256_update(&ctx, (const unsigned char *)password, password_len);
+
+  sha256_final(&ctx, actual);
+
+  // Compare all digest bytes without early exit.
+  for (i = 0; i < PWD_HASH_SIZE; i++)
+    diff |= actual[i] ^ expected[i];
+
+  pwd_clear_sensitive(&ctx, sizeof(ctx));
+  pwd_clear_sensitive(actual, sizeof(actual));
+  pwd_clear_sensitive(expected, sizeof(expected));
+  pwd_clear_sensitive(salt, sizeof(salt));
+  return diff == 0 ? 0 : -1;
 }
 
 int

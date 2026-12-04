@@ -5,6 +5,11 @@
 #define PWD_NAME_MAX 32
 #define PWD_PASS_MAX 256
 
+#define PWD_SALT_SIZE      16
+#define PWD_HASH_SIZE      32
+#define PWD_SALT_HEX_LEN   32
+#define PWD_HASH_HEX_LEN   64
+#define PWD_HASH_FIELD_LEN 97
 // Thong tin cua mot tai khoan
 struct passwd {
   char pw_name[PWD_NAME_MAX];
@@ -27,4 +32,10 @@ int pwd_authenticate(const struct passwd *user, const char *password);
 
 // Doi GID truoc, sau do doi UID
 int pwd_set_identity(const struct passwd *user);
+
+// Doc mot dong du lieu dau vao hoan chinh.
+int pwd_read_line(char *buf, int max);
+
+// Xoa du lieu nhay cam khoi bo nho.
+void pwd_clear_sensitive(void *buf, unsigned int len);
 #endif
