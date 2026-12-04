@@ -12,3 +12,8 @@ _*
 TAGS
 /test-*.log
 /test-xv6.out
+
+# UGP-42: generated password files and host tool
+/etc/passwd
+/etc/passwd.tmp
+/tools/genpasswd

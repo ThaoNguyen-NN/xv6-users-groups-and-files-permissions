@@ -2,84 +2,66 @@
 #include "user/user.h"
 #include "pwd.h"
 
-// Read a password or username from console.
-// Return 0 on success, -1 on EOF/error, -2 if too long.
-static int
-read_line(char *buf, int max)
-{
-  char c;
-  int n = 0;
-  int overflow = 0;
-
-  for (;;) {
-    int r = read(0, &c, 1);
-
-    if (r <= 0)
-      return -1;
-
-    if (c == '\r')
-      continue;
-
-    if (c == '\n') {
-      buf[n] = '\0';
-      return overflow ? -2 : 0;
-    }
-
-    if (n < max - 1)
-      buf[n++] = c;
-    else
-      overflow = 1;
-  }
-}
-
 int
 main(int argc, char *argv[])
 {
   char password[PWD_PASS_MAX];
   char *target;
   char *sh_argv[] = {"/bin/sh", 0};
+
   struct passwd *account;
+
   int ruid;
   int r;
-  // Accept: su or su <username>.
+  int authenticated;
+
+  // Kiem tra so luong tham so
   if (argc > 2) {
     printf("Usage: su [user]\n");
     exit(1);
   }
 
-  // Default target is root.
+  // Tai khoan dich mac dinh la root
   target = (argc == 2) ? argv[1] : "root";
 
-  // Look up target account.
+  // Tra cuu tai khoan dich trong /etc/passwd
   account = getpwnam(target);
 
+  // Tu choi neu tai khoan khong ton tai
   if (account == 0) {
     printf("su: unknown user %s\n", target);
     exit(1);
   }
 
-  // Check the real identity of the caller.
+  // Chi nguoi dung co UID thuc la 0 duoc bo qua xac thuc
   ruid = getruid();
 
-  // Only a real root caller can skip authentication.
   if (ruid != 0) {
     printf("Password: ");
 
-    r = read_line(password, sizeof(password));
+    // Doc mat khau bang ham dung chung
+    r = pwd_read_line(password, sizeof(password));
 
-    if (r != 0 || pwd_authenticate(account, password) < 0) {
+    // Xac thuc mat khau bang SHA-256
+    authenticated = r == 0 && pwd_authenticate(account, password) == 0;
+
+    // Xoa mat khau plaintext khoi bo nho
+    pwd_clear_sensitive(password, sizeof(password));
+
+    // Tu choi neu xac thuc that bai
+    if (!authenticated) {
       printf("su: Authentication failed\n");
       exit(1);
     }
   }
 
-  // Switch to the target account.
+  // Doi GID va UID sau khi xac thuc thanh cong
   if (pwd_set_identity(account) < 0) {
     printf("su: Cannot switch identity\n");
     exit(1);
   }
 
-  // Start a shell under the target identity.
+  // Chay shell duoi quyen cua tai khoan dich
   exec("/bin/sh", sh_argv);
 
   printf("su: exec shell failed\n");

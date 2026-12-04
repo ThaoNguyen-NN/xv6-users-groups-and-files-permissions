@@ -123,7 +123,14 @@ $U/_forktest: $U/forktest.o $(ULIB)
 
 mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
+# UGP-42: build the host password generator.
+tools/genpasswd: tools/genpasswd.c $U/sha256.c $U/sha256.h $U/pwd.h
+	gcc -std=c99 -Wall -Wextra -Werror -I. -o $@ tools/genpasswd.c $U/sha256.c
 
+# Generate salted password hashes before building fs.img.
+etc/passwd: etc/passwd.in tools/genpasswd
+	./tools/genpasswd etc/passwd.in etc/passwd.tmp
+	mv etc/passwd.tmp etc/passwd
 # Prevent deletion of intermediate files, e.g. cat.o, after first build, so
 # that disk image changes after first build are persistent until clean.  More
 # details:
@@ -131,7 +138,7 @@ mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 .PRECIOUS: %.o
 
 PWD_PROGS = $U/_login $U/_pwdtest $U/_chown $U/_whoami $U/_su
-$(PWD_PROGS): $U/_%: $U/%.o $U/pwd.o $(ULIB)
+$(PWD_PROGS): $U/_%: $U/%.o $U/pwd.o $U/sha256.o $(ULIB)
 	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $^
 	$(OBJDUMP) -S $@ > $U/$*.asm
 	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/$*.sym
@@ -189,8 +196,8 @@ clean:
 	$K/kernel fs.img \
 	mkfs/mkfs .gdbinit \
         $U/usys.S \
-	$(UPROGS) $(PERM_FIXTURES)
-
+	$(UPROGS) $(PERM_FIXTURES) \
+	tools/genpasswd etc/passwd etc/passwd.tmp
 # try to generate a unique GDB port
 GDBPORT = $(shell expr `id -u` % 5000 + 25000)
 # QEMU's gdb stub command line changed in 0.11
@@ -253,4 +260,4 @@ test test-quick: $K/kernel fs.img
 
 .PHONY: fmt
 fmt:
-	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c)
+	clang-format -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c tools/*.c)
