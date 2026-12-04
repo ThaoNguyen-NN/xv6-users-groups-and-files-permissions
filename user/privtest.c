@@ -9,10 +9,12 @@
 static int failed;
 static int target;
 
-static void check(char *what, int ok)
+static void
+check(char *what, int ok)
 {
   printf("%s: %s\n", ok ? "PASS" : "FAIL", what);
-  if (!ok) failed = 1;
+  if (!ok)
+    failed = 1;
 }
 
 // Run fn() as (uid, gid) in a child and return the child's exit status.
@@ -35,37 +37,66 @@ as_user(int uid, int gid, int (*fn)(void))
 }
 
 // fork a child with this uid that sleeps; returns its pid
-static int spawn(int uid)
+static int
+spawn(int uid)
 {
   int pid = fork();
   if (pid == 0) {
     if (uid != 0 && (setgid(100) < 0 || setuid(uid) < 0))
       exit(99);
-    for (;;) pause(10);
+    for (;;)
+      pause(10);
   }
   return pid;
 }
 
-static int c_kill_denied(void) { return kill(target) < 0 ? 0 : 1; }
-static int c_kill_ok(void)     { return kill(target) == 0 ? 0 : 1; }
-static int c_mknod_denied(void){ return mknod("/priv.dev", 1, 0) < 0 ? 0 : 1; }
-static int c_setuid0(void)     { return (setuid(0) < 0 && getuid() == 1000) ? 0 : 1; }
-static int c_kill_init(void)   { return kill(1) < 0 ? 0 : 1; }
+static int
+c_kill_denied(void)
+{
+  return kill(target) < 0 ? 0 : 1;
+}
+static int
+c_kill_ok(void)
+{
+  return kill(target) == 0 ? 0 : 1;
+}
+static int
+c_mknod_denied(void)
+{
+  return mknod("/priv.dev", 1, 0) < 0 ? 0 : 1;
+}
+static int
+c_setuid0(void)
+{
+  return (setuid(0) < 0 && getuid() == 1000) ? 0 : 1;
+}
+static int
+c_kill_init(void)
+{
+  return kill(1) < 0 ? 0 : 1;
+}
 
-int main(void)
+int
+main(void)
 {
   struct stat st;
   int v;
 
-  if (getuid() != 0) { printf("privtest: must run as root\n"); exit(1); }
+  if (getuid() != 0) {
+    printf("privtest: must run as root\n");
+    exit(1);
+  }
   printf("\n=== PRIVTEST ===\n");
 
-  v = target = spawn(0);                       // tiến trình của root
-  check("non-root cannot kill root process", as_user(1000, 100, c_kill_denied) == 0);
-  kill(v); wait(0);
+  v = target = spawn(0); // tiến trình của root
+  check("non-root cannot kill root process",
+        as_user(1000, 100, c_kill_denied) == 0);
+  kill(v);
+  wait(0);
 
-  v = target = spawn(1000);                    // tiến trình của alice
-  check("other user cannot kill alice's process", as_user(1002, 200, c_kill_denied) == 0);
+  v = target = spawn(1000); // tiến trình của alice
+  check("other user cannot kill alice's process",
+        as_user(1002, 200, c_kill_denied) == 0);
   check("same user can kill own process", as_user(1000, 100, c_kill_ok) == 0);
   wait(0);
 
@@ -79,12 +110,14 @@ int main(void)
   check("root can mknod", mknod("/priv.dev", 1, 0) == 0);
   unlink("/priv.dev");
 
-  check("non-root setuid(0) is refused, uid unchanged", as_user(1000, 100, c_setuid0) == 0);
+  check("non-root setuid(0) is refused, uid unchanged",
+        as_user(1000, 100, c_setuid0) == 0);
 
   // thêm: link tới file setuid (tạo /priv.s mode 04755 uid 0, thư mục 0777):
   // link thành công nhưng user không ghi được và exec vẫn ra uid chủ file.
 
-  check("non-root cannot kill init (pid 1)", as_user(1000, 100, c_kill_init) == 0); // để CUỐI
+  check("non-root cannot kill init (pid 1)",
+        as_user(1000, 100, c_kill_init) == 0); // để CUỐI
   printf("privtest: %s\n", failed ? "FAILED" : "ALL PASSED");
   exit(failed);
 }

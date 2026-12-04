@@ -497,7 +497,7 @@ sys_mknod(void)
   int major, minor;
 
   if (myproc()->uid != 0)
-  return -1;
+    return -1;
   begin_op();
   argint(1, &major);
   argint(2, &minor);
