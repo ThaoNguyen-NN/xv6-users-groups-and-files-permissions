@@ -2,37 +2,6 @@
 #include "user/user.h"
 #include "pwd.h"
 
-// Doc mot dong tu console
-// Tra ve 0 neu thanh cong, -1 neu EOF/loi,
-// -2 neu chuoi qua dai.
-static int
-read_line(char *buf, int max)
-{
-  char c;
-  int n = 0;
-  int overflow = 0;
-
-  for (;;) {
-    int r = read(0, &c, 1);
-
-    if (r <= 0)
-      return -1;
-
-    if (c == '\r')
-      continue;
-
-    if (c == '\n') {
-      buf[n] = '\0';
-      return overflow ? -2 : 0;
-    }
-
-    if (n < max - 1)
-      buf[n++] = c;
-    else
-      overflow = 1;
-  }
-}
-
 int
 main(void)
 {
@@ -41,11 +10,13 @@ main(void)
   char *argv[] = {"sh", 0};
   struct passwd *account;
   int r;
+  int authenticated;
 
   for (;;) {
     printf("login: ");
 
-    r = read_line(username, sizeof(username));
+    r = pwd_read_line(username, sizeof(username));
+
     if (r == -1)
       exit(1);
 
@@ -56,7 +27,8 @@ main(void)
 
     printf("Password: ");
 
-    r = read_line(password, sizeof(password));
+    r = pwd_read_line(password, sizeof(password));
+
     if (r == -1)
       exit(1);
 
@@ -68,13 +40,19 @@ main(void)
     // Tra cuu tai khoan trong /etc/passwd
     account = getpwnam(username);
 
+    // Xac thuc mat khau bang ham dung chung
+    authenticated = account != 0 && pwd_authenticate(account, password) == 0;
+
+    // Xoa mat khau plaintext khoi bo nho
+    pwd_clear_sensitive(password, sizeof(password));
+
     // Tu choi user khong ton tai hoac sai mat khau
-    if (account == 0 || pwd_authenticate(account, password) < 0) {
+    if (!authenticated) {
       printf("Login incorrect\n");
       continue;
     }
 
-    // Doi GID va UID theo tai khoan
+    // Doi GID va UID sau khi xac thuc thanh cong
     if (pwd_set_identity(account) < 0) {
       printf("login: cannot switch identity\n");
       exit(1);
