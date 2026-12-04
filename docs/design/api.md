@@ -311,4 +311,28 @@ Chương trình `user/negtest.c`, chạy bằng root: `negtest`. Dòng cuối `n
 
 - Không có sticky bit: ai có quyền ghi trên thư mục chung đều xóa được file của người khác.
 - Không có setgid, euid riêng hoặc saved uid. `sys_setuid` đi một chiều.
-- `mknod` do user thường vẫn tạo được file thiết bị (mode 0666).
+- Không có bit setgid: `gid` không đổi sau `exec`.
+- `kill` dùng quy tắc "root hoặc cùng ruid", không xét euid hay saved uid như Unix.
+- Hard link tới file setuid được phép (giống Unix): link cùng inode, cùng mode và chủ, người ngoài vẫn không ghi được.
+
+## Quyền kill và mknod (UGP-45)
+
+### 1. `kill`
+
+`kill(pid)` kiểm tra người gọi trong `kkill()` (`kernel/proc.c`):
+
+| Người gọi | Tiến trình đích | Kết quả |
+|---|---|---|
+| root (`uid` 0) | bất kỳ | được |
+| user thường | cùng `ruid` với người gọi | được |
+| user thường | `ruid` khác (kể cả root, kể cả `init`) | từ chối, trả -1 |
+
+Đích không tồn tại: trả -1 như trước.
+
+### 2. `mknod`
+
+`mknod()` chỉ cho root (`uid` 0). User thường nhận -1, kể cả khi có quyền ghi thư mục. `init` chạy bằng root nên tạo `console` bình thường.
+
+### 3. Kiểm thử
+
+`user/privtest.c`, chạy bằng root: `privtest`. Dòng cuối `privtest: ALL PASSED` hoặc `privtest: FAILED`. Gồm các ca `kill`, `mknod` và `setuid(0)` bởi user thường. Các ca chown, chmod, setuid thuộc `negtest'.
