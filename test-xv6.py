@@ -278,6 +278,17 @@ def test_pwdtest():
     q.monitor("^pwdtest: ALL PASSED", timeout=30)
     q.stop()
 
+def test_nopasswd():
+    run(["rm", "-f", "fs.img"], check=True)
+    run(["make", "fs.img"], check=True)
+    with open("fs.img", "rb") as f:
+        data = f.read()
+    bad = [n for n, pw in PASSWORDS.items() if pw.encode() in data]
+    if bad:
+        print("FAIL: plaintext password found in fs.img for:", ", ".join(bad))
+        sys.exit(1)
+    print("PASS: no plaintext password in fs.img")
+
 def test_uidtest():
     q = QEMU.start_shell(True)
     q.cmd("uidtest\n")
