@@ -236,7 +236,7 @@ check-qemu-version:
 # make test-quick  : same without the two slow ones (usertests, crash).
 # Prints PASS/FAIL per test and a summary line. The log of each test is in
 # test-<name>.log (make clean removes it); the tail of a failing log is shown.
-TESTS_FAST = pwdtest uidtest metatest createtest ugp23test ugp36test \
+TESTS_FAST = pwdtest nopasswd uidtest metatest createtest ugp23test ugp36test \
 	accesstest negtest persistence login su chmod_chown
 TESTS_ALL = usertests crash $(TESTS_FAST)
 
