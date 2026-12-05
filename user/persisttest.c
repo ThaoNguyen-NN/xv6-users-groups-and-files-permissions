@@ -16,6 +16,11 @@
 #define DIR_UID 1002
 #define DIR_GID 200
 
+#define ORPHAN_OWNER_PATH "/ugp44_owner"
+#define ORPHAN_OWNER_UID  9999
+#define ORPHAN_OWNER_GID  9999
+#define ORPHAN_OWNER_MODE 0640
+
 static int failed;
 
 static void
@@ -55,6 +60,21 @@ check_directory(void)
 }
 
 static void
+check_orphan_owner(char *description)
+{
+  struct stat st;
+  int ok = stat(ORPHAN_OWNER_PATH, &st) == 0;
+
+  if (ok) {
+    ok = st.type == T_FILE && st.uid == ORPHAN_OWNER_UID &&
+         st.gid == ORPHAN_OWNER_GID && (st.mode & 07777) == ORPHAN_OWNER_MODE &&
+         st.size == 6;
+  }
+
+  check(description, ok);
+}
+
+static void
 prepare(void)
 {
   int fd;
@@ -74,6 +94,23 @@ prepare(void)
 
   // Create a directory.
   check("create persistence test directory", mkdir(DIR_PATH) == 0);
+
+  // UGP-44: create a file owned by an unknown UID/GID.
+  fd = open(ORPHAN_OWNER_PATH, O_CREATE | O_RDWR);
+  check("create orphan-owner test file", fd >= 0);
+
+  if (fd >= 0) {
+    check("write orphan-owner test file", write(fd, "ORPHAN", 6) == 6);
+    check("close orphan-owner test file", close(fd) == 0);
+  }
+
+  check("chmod orphan-owner file to 0640",
+        chmod(ORPHAN_OWNER_PATH, ORPHAN_OWNER_MODE) == 0);
+
+  check("chown orphan-owner file to 9999:9999",
+        chown(ORPHAN_OWNER_PATH, ORPHAN_OWNER_UID, ORPHAN_OWNER_GID) == 0);
+
+  check_orphan_owner("orphan-owner metadata before reboot");
 
   // Set file metadata.
   check("chmod file to 0640", chmod(FILE_PATH, FILE_MODE) == 0);
@@ -112,6 +149,7 @@ prepare(void)
 
   // Wait for outstanding filesystem transactions.
   check("sync completes", sync() == 0);
+  check_orphan_owner("orphan-owner metadata after sync before reboot");
 
   printf("persisttest: PREPARE %s\n", failed ? "FAILED" : "PASSED");
 }
@@ -131,6 +169,8 @@ verify(void)
   check_file(LINK_PATH, 0, 1, "file metadata persisted after reboot");
 
   check_directory();
+
+  check_orphan_owner("orphan-owner metadata persisted after reboot");
 
   printf("persisttest: VERIFY %s\n", failed ? "FAILED" : "PASSED");
 }

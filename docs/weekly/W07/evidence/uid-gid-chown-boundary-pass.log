@@ -1,0 +1,41 @@
+Namespace(testrex='edgecasetest', q=False)
+make: 'kernel/kernel' is up to date.
+mkfs/mkfs fs.img README user/_cat user/_echo user/_forktest user/_grep user/_init user/_kill user/_ln user/_ls user/_mkdir user/_rm user/_sh user/_login user/_stressfs user/_usertests user/_grind user/_wc user/_zombie user/_logstress user/_forphan user/_dorphan user/_sync user/_whoami user/_id user/_uidtest user/_pwdtest user/_metatest user/_createtest user/_ugp23test user/_chmod user/_chown user/_su user/_persisttest user/_negtest user/_ugp36test user/_edgecasetest user/_diredgetest user/_pathedgetest user/_chmodedgetest user/_accesstest etc/passwd user/_perm000 user/_perm600 user/_perm640 user/_perm644 user/_perm755 user/_perm4755
+nmeta 60 (boot, super, log blocks 31, inode blocks 26, bitmap blocks 1) blocks 3940 total 4000
+balloc: first 2254 blocks have been allocated
+balloc: write bitmap block at sector 59
+login:
+Password:
+$
+=== UGP-44 PART 1: UID/GID/CHOWN ===
+=== SETUID BOUNDARIES ===
+SETUID case=root_zero value=0 Expected(ret=0 uid=0 ruid=0 gid=0) Actual(ret=0 uid=0 ruid=0 gid=0) PASS
+SETUID case=negative value=-1 Expected(ret=-1 uid=0 ruid=0 gid=0) Actual(ret=-1 uid=0 ruid=0 gid=0) PASS
+SETUID case=int_max value=2147483647 Expected(ret=0 uid=2147483647 ruid=2147483647 gid=0) Actual(ret=0 uid=2147483647 ruid=2147483647 gid=0) PASS
+SETUID case=unknown_uid value=9999 Expected(ret=0 uid=9999 ruid=9999 gid=0) Actual(ret=0 uid=9999 ruid=9999 gid=0) PASS
+SETUID case=nonroot_denied value=0 Expected(ret=-1 uid=1000 ruid=1000 gid=0) Actual(ret=-1 uid=1000 ruid=1000 gid=0) PASS
+=== SETGID BOUNDARIES ===
+SETGID case=root_zero value=0 Expected(ret=0 uid=0 ruid=0 gid=0) Actual(ret=0 uid=0 ruid=0 gid=0) PASS
+SETGID case=negative value=-1 Expected(ret=-1 uid=0 ruid=0 gid=0) Actual(ret=-1 uid=0 ruid=0 gid=0) PASS
+SETGID case=int_max value=2147483647 Expected(ret=0 uid=0 ruid=0 gid=2147483647) Actual(ret=0 uid=0 ruid=0 gid=2147483647) PASS
+SETGID case=unknown_gid value=9999 Expected(ret=0 uid=0 ruid=0 gid=9999) Actual(ret=0 uid=0 ruid=0 gid=9999) PASS
+SETGID case=nonroot_denied value=100 Expected(ret=-1 uid=1000 ruid=1000 gid=0) Actual(ret=-1 uid=1000 ruid=1000 gid=0) PASS
+=== PASSWD LOOKUP BOUNDARIES ===
+PASSWD lookup=UID value=1000 Expected=FOUND Actual=FOUND PASS
+PASSWD lookup=GID value=100 Expected=FOUND Actual=FOUND PASS
+PASSWD lookup=UID value=9999 Expected=NOT_FOUND Actual=NOT_FOUND PASS
+PASSWD lookup=GID value=9999 Expected=NOT_FOUND Actual=NOT_FOUND PASS
+PASSWD lookup=UID value=2147483647 Expected=NOT_FOUND Actual=NOT_FOUND PASS
+PASSWD lookup=UID value=-1 Expected=NOT_FOUND Actual=NOT_FOUND PASS
+=== CHOWN BOUNDARIES ===
+CHOWN case=root_zero requested=0:0 Expected(ret=0 owner=0:0 mode=0755) Actual(ret=0 owner=0:0 mode=0755) PASS
+CHOWN case=negative_uid requested=-1:100 Expected(ret=-1 owner=0:0 mode=4755) Actual(ret=-1 owner=0:0 mode=4755) PASS
+CHOWN case=negative_gid requested=1000:-1 Expected(ret=-1 owner=0:0 mode=4755) Actual(ret=-1 owner=0:0 mode=4755) PASS
+CHOWN case=int_max requested=2147483647:2147483647 Expected(ret=0 owner=2147483647:2147483647 mode=0755) Actual(ret=0 owner=2147483647:2147483647 mode=0755) PASS
+CHOWN case=unknown_ids requested=9999:9999 Expected(ret=0 owner=9999:9999 mode=0755) Actual(ret=0 owner=9999:9999 mode=0755) PASS
+CHOWN case=nonroot Expected(ret=-1 owner=0:0 mode=4755) Actual(ret=-1 owner=0:0 mode=4755) PASS
+=== UGP-44 PART 1 SUMMARY ===
+Total: 22
+Passed: 22
+Failed: 0
+UGP-44 PART1: ALL PASSED
