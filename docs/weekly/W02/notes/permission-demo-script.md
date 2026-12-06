@@ -1,254 +1,465 @@
-# Kịch bản demo hệ thống phân quyền trong xv6
+# UGP-46 – Kịch bản demo hệ thống Users, Groups and File Permissions
 
-**Mục tiêu:** Kiểm tra cơ chế phân quyền dựa trên UID, GID và MODE.
+**Người thực hiện:** Trần Thị Thư – 20233664
 
-**Trạng thái:** Kịch bản kiểm thử dự kiến, chưa phải kết quả đã chạy thực tế.
+**Tuần:** W07
 
-## 1. Môi trường kiểm thử
+**Thời lượng demo dự kiến:** 10 phút
 
-Sử dụng bốn tài khoản:
+**Phiên bản chạy thử:** b4e7779
 
-| Tài khoản | UID | GID | Vai trò |
-|---|---:|---:|---|
-| root | 0 | 0 | Root |
-| alice | 1001 | 100 | Owner |
-| bob | 1002 | 100 | Group |
-| carol | 1003 | 200 | Other |
+## 1. Mục tiêu
 
-Tệp kiểm thử ban đầu:
+Trình bày các chức năng đã triển khai trong xv6:
 
-- Tên: `testfile`
-- Chủ sở hữu: Alice
-- UID: 1001
-- GID: 100
+- Đăng nhập và xác thực bằng mật khẩu băm SHA-256 có salt.
+- Kiểm tra danh tính người dùng bằng whoami và id.
+- Chuyển đổi tài khoản bằng su.
+- Phân quyền theo Owner, Group và Other.
+- Thay đổi quyền truy cập bằng chmod.
+- Thay đổi chủ sở hữu bằng chown.
+- Kiểm tra cơ chế từ chối truy cập và quyền đặc biệt của root.
+- Trình bày kết quả kiểm thử tích hợp của nhóm.
 
-Cần chuẩn bị một chương trình xv6 hợp lệ để kiểm tra quyền thực thi. Không sử dụng tệp văn bản thông thường để kết luận về quyền thực thi.
+## 2. Môi trường và tài khoản
 
-Để tránh thao tác ghi làm hỏng chương trình, nên sử dụng một tệp dữ liệu riêng cho READ/WRITE và một tệp chương trình riêng cho EXEC, với cùng UID, GID và MODE tương ứng.
+Hệ điều hành: xv6-riscv.
 
-## 2. Quy trình chung
+Môi trường chạy: QEMU.
 
-Đối với mỗi mức MODE:
+| Tài khoản | Mật khẩu mẫu | UID | GID | Vai trò |
+|---|---|---:|---:|---|
+| root | root123 | 0 | 0 | Root |
+| alice | alice123 | 1000 | 100 | Owner |
+| carol | carol123 | 1001 | 100 | Group |
+| bob | bob123 | 1002 | 200 | Other |
 
-1. Khôi phục hoặc tạo lại tệp kiểm thử.
-2. Đặt UID = 1001 và GID = 100.
-3. Thiết lập MODE cần kiểm tra.
-4. Thực hiện các thao tác READ, WRITE, EXEC theo thứ tự Owner, Group, Other, Root.
-5. Thực hiện các thao tác CHMOD và CHOWN ở cuối nhóm.
-6. Ghi nhận kết quả thực tế.
-7. Chuẩn bị trạng thái mới trước khi sang MODE tiếp theo.
+Các mật khẩu trên chỉ sử dụng cho tài khoản mẫu của dự án.
 
-Cú pháp lệnh cụ thể phụ thuộc vào các chương trình người dùng mà nhóm đã triển khai.
+Alice và Carol cùng GID 100.
+Bob thuộc GID 200.
 
-Các lệnh minh họa:
+## 3. Phân bổ thời gian demo
 
-- `login`: Đăng nhập.
-- `su`: Chuyển tài khoản theo cơ chế được triển khai.
-- `whoami`: Kiểm tra tài khoản hiện tại.
-- `chmod`: Thay đổi quyền.
-- `chown`: Thay đổi chủ sở hữu.
-- `cat`: Kiểm tra đọc tệp.
-- Chạy chương trình kiểm thử: Kiểm tra thực thi.
+| Thời gian | Nội dung |
+|---|---|
+| 00:00 – 01:00 | Giới thiệu dự án và khởi động |
+| 01:00 – 03:00 | Login, whoami, id và su |
+| 03:00 – 06:00 | Chmod và phân quyền |
+| 06:00 – 08:00 | Root vượt quyền và chown |
+| 08:00 – 09:00 | Kiểm tra mật khẩu băm |
+| 09:00 – 10:00 | Kết quả kiểm thử và tổng kết |
 
-## 3. Kiểm thử MODE 0600
+Cần build trước buổi demo để tiết kiệm thời gian.
+Nhập từng lệnh trong QEMU, đợi dấu nhắc shell xuất hiện
+rồi mới nhập lệnh tiếp theo.
 
-### Mục tiêu
+## 4. Chuẩn bị và khởi động
 
-Chứng minh chỉ Owner được đọc và ghi. Group và Other không được truy cập. Root được đọc và ghi nhưng không được thực thi theo quy tắc riêng của nhóm.
+Thực hiện trên terminal Ubuntu:
 
-### Thiết lập
+    make kernel/kernel fs.img
+    make qemu
 
-Alice tạo tệp và đặt:
+Kết quả mong đợi:
 
-`mode = 0600`
+    xv6 kernel is booting
+    init: starting login
+    login:
 
-`uid = 1001`
+## 5. Demo login và su
 
-`gid = 100`
+### 5.1. Đăng nhập sai mật khẩu
 
-### Các trường hợp kiểm thử
+Nhập tài khoản alice và mật khẩu 1111.
 
-| Đối tượng | Thao tác | Kết quả mong đợi | Kết quả thực tế |
-|---|---|---|---|
-| Owner | READ | PASS | |
-| Owner | WRITE | PASS | |
-| Owner | EXEC | DENIED | |
-| Group | READ / WRITE / EXEC | DENIED | |
-| Other | READ / WRITE / EXEC | DENIED | |
-| Root | READ / WRITE | PASS | |
-| Root | EXEC | DENIED | |
-| Group | CHMOD | DENIED | |
-| Other | CHMOD | DENIED | |
-| Owner | CHMOD | PASS | |
-| Root | CHMOD | PASS | |
+Kết quả mong đợi:
 
-### Kết luận dự kiến
+    Login incorrect
 
-MODE 0600 chỉ cấp quyền đọc và ghi cho Owner. Root có thể đọc và ghi nhưng không thể thực thi vì cả ba nhóm quyền đều không có bit `x`.
+Hệ thống từ chối đăng nhập và yêu cầu nhập lại.
 
-## 4. Kiểm thử MODE 0640
+### 5.2. Đăng nhập đúng mật khẩu
 
-### Mục tiêu
+Nhập tài khoản alice và mật khẩu alice123.
 
-Chứng minh hệ thống phân biệt được Group và Other thông qua GID.
+Sau khi đăng nhập thành công:
 
-### Thiết lập
+    whoami
+    id
 
-Khởi tạo lại tệp với:
+Kết quả mong đợi:
 
-`mode = 0640`
+    alice (uid=1000 gid=100)
+    uid=1000 gid=100 ruid=1000
 
-`uid = 1001`
+### 5.3. Chuyển đổi tài khoản
 
-`gid = 100`
+Thực hiện:
 
-### Các trường hợp kiểm thử
+    su bob
 
-| Đối tượng | Thao tác | Kết quả mong đợi | Kết quả thực tế |
-|---|---|---|---|
-| Group | READ | PASS | |
-| Group | WRITE / EXEC | DENIED | |
-| Other | READ / WRITE / EXEC | DENIED | |
+Nhập mật khẩu sai 1111.
 
-### Kết luận dự kiến
+Kết quả mong đợi:
 
-Bob có GID bằng 100, trùng với GID của tệp nên được phép đọc.
+    su: Authentication failed
 
-Carol có GID bằng 200, khác GID của tệp nên không được phép đọc, ghi hoặc thực thi.
+Kiểm tra whoami để xác nhận vẫn là Alice.
 
-Đây là trường hợp quan trọng để chứng minh GID hoạt động chính xác.
+Thực hiện lại:
 
-## 5. Kiểm thử MODE 0644
+    su bob
 
-### Mục tiêu
+Nhập mật khẩu bob123.
 
-Kiểm tra quyền đọc của Group và Other, đồng thời kiểm tra quyền thay đổi MODE và chủ sở hữu.
+    whoami
+    id
 
-### Thiết lập
+Kết quả mong đợi:
 
-Khởi tạo lại tệp với:
+    bob (uid=1002 gid=200)
+    uid=1002 gid=200 ruid=1002
 
-`mode = 0644`
+Thoát shell Bob để quay về Alice:
 
-`uid = 1001`
+    exit
+    whoami
 
-`gid = 100`
+Sau đó thoát shell Alice để quay về màn hình login:
 
-### Kiểm tra READ, WRITE, EXEC
+    exit
 
-| Đối tượng | Thao tác | Kết quả mong đợi | Kết quả thực tế |
-|---|---|---|---|
-| Owner | READ / WRITE | PASS | |
-| Owner | EXEC | DENIED | |
-| Group | READ | PASS | |
-| Group | WRITE / EXEC | DENIED | |
-| Other | READ | PASS | |
-| Other | WRITE / EXEC | DENIED | |
+## 6. Demo chmod và phân quyền
 
-### Kiểm tra CHMOD và CHOWN
+### 6.1. Chuẩn bị thư mục
 
-| Đối tượng | Thao tác | Kết quả mong đợi | Kết quả thực tế |
-|---|---|---|---|
-| Group | CHMOD | DENIED | |
-| Other | CHMOD | DENIED | |
-| Group / Other | CHOWN | DENIED | |
-| Owner không phải Root | CHOWN | DENIED | |
-| Owner | CHMOD | PASS | |
-| Root | CHOWN | PASS | |
+Đăng nhập root với mật khẩu root123.
 
-### Kết luận dự kiến
+Thực hiện:
 
-MODE 0644 cho phép tất cả người dùng đọc tệp nhưng chỉ Owner được ghi.
+    cd /
+    mkdir /demo46new
+    chown alice /demo46new
+    chmod 755 /demo46new
+    cd /demo46new
+    su alice
+    whoami
 
-Hệ thống cũng phải bảo đảm chỉ Owner hoặc Root được đổi MODE và chỉ Root được thay đổi chủ sở hữu.
+Root chuyển sang Alice mà không cần nhập mật khẩu.
 
-## 6. Kiểm thử MODE 0755
+Sử dụng thư mục demo mới nếu thư mục trên đã tồn tại
+từ lần chạy trước.
 
-### Mục tiêu
+### 6.2. Quyền 0600
 
-Chứng minh các nhóm quyền có thể thực thi chương trình và kiểm tra rằng Group, Other không được ghi.
+Alice thực hiện:
 
-### Thiết lập
+    echo Hello-xv6 > testfile
+    chmod 600 testfile
+    ls testfile
+    cat testfile
 
-Khởi tạo lại tệp chương trình hợp lệ với:
+Kết quả thực tế:
 
-`mode = 0755`
+    testfile rw------- uid=1000 gid=100
+    Hello-xv6
 
-`uid = 1001`
+Chuyển sang Bob:
 
-`gid = 100`
+    su bob
 
-### Kiểm tra READ, WRITE, EXEC
+Nhập mật khẩu bob123.
 
-| Đối tượng | Thao tác | Kết quả mong đợi | Kết quả thực tế |
-|---|---|---|---|
-| Owner | READ / WRITE / EXEC | PASS | |
-| Group | READ / EXEC | PASS | |
-| Group | WRITE | DENIED | |
-| Other | READ / EXEC | PASS | |
-| Other | WRITE | DENIED | |
-| Root | READ / WRITE / EXEC | PASS | |
+    whoami
+    cat testfile
+    echo Bob > testfile
 
-### Kiểm tra CHMOD
+Kết quả thực tế:
 
-| Đối tượng | Thao tác | Kết quả mong đợi | Kết quả thực tế |
-|---|---|---|---|
-| Group | CHMOD | DENIED | |
-| Other | CHMOD | DENIED | |
-| Owner | CHMOD | PASS | |
+    cat: cannot open testfile
+    open testfile failed
 
-### Kết luận dự kiến
+Bob không được đọc hoặc ghi file.
 
-MODE 0755 cho phép Owner có đầy đủ quyền. Group và Other được đọc, thực thi nhưng không được ghi.
+Quay về Alice:
 
-Root được đọc, ghi và thực thi theo chính sách của nhóm.
+    exit
 
-## 7. Quy tắc kiểm tra quyền
+### 6.3. Quyền 0640
 
-Kernel xác định đối tượng truy cập theo thứ tự:
+Alice thực hiện:
 
-1. UID bằng 0: Root.
-2. UID trùng UID của tệp: Owner.
-3. GID trùng GID của tệp: Group.
-4. Các trường hợp còn lại: Other.
+    chmod 640 testfile
+    ls testfile
+    su carol
 
-Sau khi xác định đối tượng, kernel kiểm tra các bit quyền tương ứng.
+Nhập mật khẩu carol123.
 
-### Quy tắc đặc biệt của Root
+    whoami
+    cat testfile
+    echo Carol > testfile
 
-- READ: Bỏ qua kiểm tra bit đọc.
-- WRITE: Bỏ qua kiểm tra bit ghi.
-- EXEC: Chỉ được phép khi ít nhất một trong ba bit thực thi được bật.
+Kết quả thực tế:
 
-Có thể biểu diễn điều kiện kiểm tra bit thực thi của Root:
+    Hello-xv6
+    open testfile failed
 
-`(mode & 0111) != 0`
+Carol cùng nhóm với Alice nên được đọc nhưng không
+được ghi file.
 
-### Quyền CHMOD và CHOWN
+Quay về Alice và chuyển sang Bob:
 
-- CHMOD: Chỉ Owner hoặc Root được phép.
-- CHOWN: Chỉ Root được phép.
+    exit
+    su bob
 
-## 8. Lưu ý khi chạy kiểm thử
+Nhập mật khẩu bob123.
 
-- Mỗi mức MODE phải bắt đầu từ trạng thái tệp được khôi phục.
-- Không để thao tác CHMOD hoặc CHOWN của lần trước ảnh hưởng lần sau.
-- Khi kiểm tra EXEC, phải sử dụng chương trình xv6 có định dạng thực thi hợp lệ.
-- Sau khi chạy mỗi thao tác, ghi lại kết quả thực tế.
-- Không đánh dấu PASS hoặc DENIED chỉ dựa trên kết quả mong đợi.
-- Cần kiểm tra thêm việc lưu và đọc lại UID, GID, MODE để bảo đảm metadata không bị mất.
+    whoami
+    cat testfile
 
-## 9. Tổng kết
+Kết quả thực tế:
 
-Bốn mức quyền 0600, 0640, 0644 và 0755 được sử dụng để kiểm tra các tổ hợp Owner, Group, Other và Root.
+    cat: cannot open testfile
 
-Các trường hợp kiểm thử tập trung chứng minh:
+Bob khác nhóm nên không được đọc.
 
-- UID xác định chủ sở hữu.
-- GID phân biệt người dùng cùng nhóm và khác nhóm.
-- MODE quyết định quyền đọc, ghi và thực thi.
-- CHMOD chỉ cho Owner hoặc Root.
-- CHOWN chỉ cho Root.
-- Root có quy tắc đặc biệt đối với thao tác thực thi.
+Quay về Alice:
 
-Kết quả thực tế sẽ được ghi nhận sau khi chạy trên phiên bản xv6 đã triển khai hệ thống phân quyền.
+    exit
+
+### 6.4. Quyền 0644
+
+Alice thực hiện:
+
+    chmod 644 testfile
+    ls testfile
+    su bob
+
+Nhập mật khẩu bob123.
+
+    whoami
+    cat testfile
+    echo Bob > testfile
+    chmod 777 testfile
+    chown bob testfile
+
+Kết quả thực tế:
+
+    Hello-xv6
+    open testfile failed
+    chmod: cannot change testfile
+    chown: cannot change testfile
+
+Bob được đọc nhưng không được ghi, đổi quyền hoặc
+thay đổi chủ sở hữu file của Alice.
+
+Quay về Alice:
+
+    exit
+
+## 7. Demo root vượt quyền
+
+Alice thực hiện:
+
+    chmod 000 testfile
+    cat testfile
+
+Kết quả thực tế:
+
+    cat: cannot open testfile
+
+Quay về root:
+
+    exit
+    whoami
+
+Root thực hiện:
+
+    ls testfile
+    cat testfile
+    echo Root-write > testfile
+    cat testfile
+
+Kết quả thực tế:
+
+    Hello-xv6
+    Root-write
+
+Root được phép đọc và ghi file có MODE 000.
+
+Đối với file chương trình, root vẫn cần ít nhất
+một bit thực thi được bật.
+
+## 8. Demo chown
+
+Root thực hiện:
+
+    chown bob testfile
+    chmod 600 testfile
+    ls testfile
+
+Kết quả thực tế:
+
+    testfile rw------- uid=1002 gid=200
+
+Kiểm tra Alice sau khi thay đổi chủ sở hữu:
+
+    su alice
+    whoami
+    cat testfile
+    echo Alice > testfile
+
+Kết quả thực tế:
+
+    cat: cannot open testfile
+    open testfile failed
+
+Quay về root và chuyển sang Bob:
+
+    exit
+    su bob
+    whoami
+    cat testfile
+    echo Bob-owner > testfile
+    cat testfile
+
+Kết quả thực tế:
+
+    Root-write
+    Bob-owner
+
+Bob trở thành chủ sở hữu mới và được phép đọc,
+ghi file.
+
+Quay về root:
+
+    exit
+    whoami
+
+## 9. Demo mật khẩu băm
+
+Thoát QEMU bằng Ctrl+A rồi nhấn X.
+
+Thực hiện trên terminal Ubuntu:
+
+    awk -F: '{print $1, "hash_field_length=" length($2), "uid=" $3, "gid=" $4}' etc/passwd
+
+Kết quả thực tế:
+
+    root hash_field_length=97 uid=0 gid=0
+    alice hash_field_length=97 uid=1000 gid=100
+    carol hash_field_length=97 uid=1001 gid=100
+    bob hash_field_length=97 uid=1002 gid=200
+
+Định dạng lưu trữ:
+
+    name:salt$hash:uid:gid
+
+Trong đó:
+
+- Salt gồm 16 byte, biểu diễn bằng 32 ký tự hex.
+- SHA-256 tạo hash 32 byte, biểu diễn bằng 64 ký tự hex.
+- Trường salt$hash có tổng cộng 97 ký tự.
+- Login và su sử dụng chung cơ chế xác thực.
+- Không hỗ trợ xác thực bằng mật khẩu plaintext.
+
+Kiểm tra filesystem image:
+
+    if strings fs.img | grep -E 'root123|alice123|carol123|bob123'; then
+        echo "FAIL: Phat hien mat khau plaintext"
+    else
+        echo "PASS: Khong tim thay mat khau plaintext mau"
+    fi
+
+Kết quả thực tế:
+
+    PASS: Khong tim thay mat khau plaintext mau
+
+Kết quả trên xác nhận không tìm thấy bốn mật khẩu
+mẫu bằng công cụ strings trong fs.img đã kiểm tra.
+
+## 10. Tổng hợp kết quả chạy thử
+
+Ngày chạy thử: 06/12/2026.
+
+| Nội dung | Kết quả |
+|---|---|
+| Khởi động xv6 | PASS |
+| Chmod và phân quyền | 10/10 PASS |
+| Root vượt quyền và chown | 8/8 PASS |
+| Kiểm tra độ dài trường mật khẩu băm | PASS |
+| Kiểm tra mật khẩu mẫu trong fs.img | PASS |
+
+Tổng cộng 18/18 trường hợp demo phân quyền đạt yêu cầu.
+
+Kết quả này chỉ phản ánh các trường hợp demo đã chạy,
+không thay thế báo cáo kiểm thử hồi quy toàn hệ thống.
+
+Kịch bản sử dụng đường dẫn tương đối cho testfile.
+Sự cố đường dẫn tuyệt đối trong lần chạy trước chưa
+được xác định nguyên nhân.
+
+## 11. Kiểm thử tích hợp
+
+Lệnh kiểm thử trên host:
+
+    make test
+
+Cần chạy trước buổi demo và trình bày kết quả đã có
+để bảo đảm thời lượng 10 phút.
+
+Tại phiên bản triển khai UGP-42, kết quả make test
+là 14 nhóm PASS và 0 FAIL.
+
+Kết quả hồi quy cuối của UGP-48 cần được đối chiếu
+với phiên bản main cuối cùng trước khi trình bày.
+
+Không sử dụng kết quả cũ để khẳng định toàn bộ
+kiểm thử trên phiên bản mới đã PASS.
+
+## 12. Tổng hợp minh chứng
+
+### 12.1. Minh chứng W05
+
+- [Login](../../W05/evidence/test%20login.png)
+- [Whoami](../../W05/evidence/thu-whoami.png)
+- [UID/GID](../../W05/evidence/thu-id.png)
+- [Su](../../W05/evidence/su-pass.png)
+- [Chmod và chown](../../W05/evidence/nguyen-chmod-chown-test1.png)
+
+### 12.2. Minh chứng W06
+
+- [Kiểm tra login](../../W06/evidence/thu-ugp37-login.png)
+- [Su và định danh](../../W06/evidence/su-identity.png)
+- [Chmod và chown](../../W06/evidence/thu-ugp36-chmod-chown.png)
+- [Từ chối truy cập](../../W06/evidence/thu-ugp36-user-denied.png)
+- [Root vượt quyền](../../W06/evidence/thu-ugp36-afterfix.png)
+- [Kiểm thử quyền](../../W06/evidence/thu-ugp36-accesstest.png)
+- [Persistence](../../W06/evidence/persistence-reboot-pass.png)
+- [Crash recovery](../../W06/evidence/crash-recovery-pass.png)
+
+### 12.3. Minh chứng W07
+
+- [Demo phân quyền tích hợp](../../W07/evidence/thu-ugp46-permission-demo.png)
+- [Demo mật khẩu băm](../../W07/evidence/thu-ugp46-hashed-passwd.png)
+- [Log kiểm thử hiện có](../../W07/evidence/regression-test-quick.log)
+
+Các minh chứng từ những tuần trước được giữ nguyên
+và sử dụng làm tài liệu dự phòng.
+
+## 13. Phương án dự phòng
+
+Đã sao lưu kernel và filesystem sau khi chạy thử:
+
+    ~/ugp46-backup/kernel
+    ~/ugp46-backup/fs.img
+    ~/ugp46-backup/commit.txt
+
+Các file dự phòng được lưu ngoài repository.
+
+Nếu demo trực tiếp gặp sự cố, sử dụng ảnh minh chứng
+và kết quả chạy thử để trình bày.
+
+Cần kiểm tra khả năng khởi động từ bản sao lưu
+trước buổi demo chính thức.
