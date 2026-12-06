@@ -64,6 +64,98 @@ make_test_account(struct passwd *p, const char *password)
   to_hex(hash, sizeof(hash), p->pw_passwd + PWD_SALT_HEX_LEN + 1);
 }
 
+// Tinh SHA-256 cua mot chuoi, tra ve 64 ky tu hex.
+static void
+sha_hex(const char *msg, char *out)
+{
+  SHA256_CTX ctx;
+  unsigned char h[SHA256_DIGEST_SIZE];
+
+  sha256_init(&ctx);
+  sha256_update(&ctx, (const unsigned char *)msg, strlen(msg));
+  sha256_final(&ctx, h);
+  to_hex(h, SHA256_DIGEST_SIZE, out);
+}
+
+// Kiem thu thuat toan SHA-256 voi vector chuan
+static void
+test_sha256(void)
+{
+  char out[65], out2[65];
+  char buf[131];
+  SHA256_CTX ctx;
+  unsigned char h[SHA256_DIGEST_SIZE];
+  int n, i, same = 1;
+
+  sha_hex("", out);
+  check(strcmp(
+          out,
+          "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") ==
+          0,
+        "SHA-256 of empty string matches the standard vector");
+
+  sha_hex("abc", out);
+  check(strcmp(
+          out,
+          "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") ==
+          0,
+        "SHA-256 of abc matches the standard vector");
+
+  // 56 byte: phan padding tran sang khoi thu hai
+  sha_hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", out);
+  check(strcmp(
+          out,
+          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") ==
+          0,
+        "SHA-256 of the 56-byte standard vector matches");
+
+  // Mot lan update phai bang update tung byte, o moi do dai 0..130
+  // (quanh cac bien khoi 55/56/63/64/65 byte).
+  for (n = 0; n <= 130; n++) {
+    for (i = 0; i < n; i++)
+      buf[i] = 'a' + (i % 26);
+    buf[n] = '\0';
+    sha_hex(buf, out);
+    sha256_init(&ctx);
+    for (i = 0; i < n; i++)
+      sha256_update(&ctx, (const unsigned char *)&buf[i], 1);
+    sha256_final(&ctx, h);
+    to_hex(h, SHA256_DIGEST_SIZE, out2);
+    if (strcmp(out, out2) != 0)
+      same = 0;
+  }
+  check(same, "one update and byte-by-byte updates agree for lengths 0..130");
+}
+
+// Cung mat khau, khac salt thi hash khac nhau
+static void
+test_salt_differs(void)
+{
+  SHA256_CTX ctx;
+  unsigned char salt1[PWD_SALT_SIZE], salt2[PWD_SALT_SIZE];
+  unsigned char h1[PWD_HASH_SIZE], h2[PWD_HASH_SIZE];
+  const char *pw = "same password";
+  int i;
+
+  for (i = 0; i < PWD_SALT_SIZE; i++) {
+    salt1[i] = i + 1;
+    salt2[i] = i + 2;
+  }
+
+  sha256_init(&ctx);
+  sha256_update(&ctx, salt1, sizeof(salt1));
+  sha256_update(&ctx, (const unsigned char *)pw, strlen(pw));
+  sha256_final(&ctx, h1);
+
+  sha256_init(&ctx);
+  sha256_update(&ctx, salt2, sizeof(salt2));
+  sha256_update(&ctx, (const unsigned char *)pw, strlen(pw));
+  sha256_final(&ctx, h2);
+
+  check(memcmp(h1, h2, sizeof(h1)) != 0,
+        "same password with different salts gives different hashes");
+}
+
 // Kiem thu tra cuu tai khoan
 static void
 test_lookup(void)
@@ -184,6 +276,8 @@ main(void)
     exit(1);
   }
 
+  test_sha256();
+  test_salt_differs();
   test_lookup();
   test_authentication();
 

@@ -182,6 +182,7 @@ UPROGS=\
 	$U/_diredgetest\
 	$U/_pathedgetest\
 	$U/_chmodedgetest\
+        $U/_privtest\
 	$U/_accesstest
 PERM_FIXTURES = $U/_perm000 $U/_perm600 $U/_perm640 $U/_perm644 $U/_perm755 $U/_perm4755
 
@@ -242,7 +243,7 @@ check-qemu-version:
 # test-<name>.log (make clean removes it); the tail of a failing log is shown.
 TESTS_FAST = pwdtest uidtest metatest createtest ugp23test ugp36test \
 	accesstest negtest edgecasetest diredgetest pathedgetest chmodedgetest \
-	persistence login su chmod_chown
+	persistence login su chmod_chown nopasswd privtest
 TESTS_ALL = usertests crash $(TESTS_FAST)
 
 .PHONY: test test-quick
