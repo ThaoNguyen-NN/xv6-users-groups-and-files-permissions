@@ -1,8 +1,10 @@
 # UGP-41 – Thiết kế mật khẩu băm
 
+> Cập nhật UGP-49: Các mục 1–12 trình bày thiết kế ban đầu của UGP-41. Mục 13 đối chiếu thiết kế với triển khai thực tế của UGP-42 và các cập nhật W07.
+
 ## 1. Mục tiêu
 
-Trong phiên bản hiện tại, thông tin tài khoản được lưu trong `/etc/passwd` với mật khẩu dạng văn bản thuần (plaintext). Người dùng có quyền đọc file này có thể biết mật khẩu của các tài khoản khác.
+Trước khi triển khai UGP-42, thông tin tài khoản được lưu trong `/etc/passwd` với mật khẩu dạng văn bản thuần (plaintext). Người dùng có quyền đọc file này có thể biết mật khẩu của các tài khoản khác.
 
 UGP-41 hướng đến các mục tiêu:
 
@@ -14,7 +16,7 @@ UGP-41 hướng đến các mục tiêu:
 - Tự động sinh dữ liệu mật khẩu băm trong quá trình build filesystem.
 - Đảm bảo tương thích với các chức năng quản lý người dùng, nhóm và phân quyền đã triển khai.
 
-## 2. Hiện trạng hệ thống
+## 2. Hiện trạng hệ thống trước UGP-42
 
 ### 2.1. Dữ liệu tài khoản
 
@@ -37,7 +39,7 @@ Alice và Carol thuộc cùng nhóm có GID 100. Bob thuộc nhóm có GID 200.
 
 Các thông tin tài khoản và mật khẩu đăng nhập mẫu được giữ nguyên để tương thích với các bài kiểm thử của những tuần trước.
 
-### 2.2. Cơ chế xác thực hiện tại
+### 2.2. Cơ chế xác thực trước UGP-42
 
 Thư viện `user/pwd.c` cung cấp các hàm:
 
@@ -47,7 +49,7 @@ Thư viện `user/pwd.c` cung cấp các hàm:
 - `pwd_authenticate()`: xác thực mật khẩu.
 - `pwd_set_identity()`: chuyển định danh người dùng.
 
-Hàm `pwd_authenticate()` hiện sử dụng `strcmp()` để so sánh trực tiếp mật khẩu nhập vào với mật khẩu lưu trong `/etc/passwd`.
+Trước UGP-42, hàm `pwd_authenticate()` sử dụng `strcmp()` để so sánh trực tiếp mật khẩu nhập vào với mật khẩu lưu trong `/etc/passwd`.
 
 Hai chương trình `login` và `su` sử dụng chung hàm xác thực này.
 
@@ -830,3 +832,285 @@ UGP-41 được xem là hoàn thành khi:
 - `grind` chạy khoảng 5 phút không xảy ra panic.
 - Pull Request được review và CI chạy thành công.
 - Hoàn thành kiểm thử hồi quy sau merge.
+
+## 13. Đối chiếu thiết kế với triển khai thực tế (UGP-49)
+
+Người cập nhật: Trần Thị Thư – 20233664.
+
+Ngày cập nhật: 06/12/2026.
+
+Phiên bản đối chiếu: main tại commit 97972d0.
+
+UGP-42 được triển khai tại commit 39a44d0 và đã
+được merge thông qua Pull Request #46.
+
+### 13.1. Các thành phần đã triển khai
+
+| File | Vai trò |
+|---|---|
+| user/sha256.h | Khai báo cấu trúc và API SHA-256 |
+| user/sha256.c | Triển khai thuật toán SHA-256 bằng C |
+| user/pwd.h | Cấu trúc passwd, hằng số và API xác thực |
+| user/pwd.c | Tra cứu tài khoản và xác thực mật khẩu |
+| user/login.c | Đăng nhập và thiết lập danh tính |
+| user/su.c | Chuyển đổi tài khoản |
+| user/pwdtest.c | Kiểm thử thư viện passwd và SHA-256 |
+| etc/passwd.in | Dữ liệu tài khoản mẫu trên host |
+| tools/genpasswd.c | Sinh salt và mật khẩu băm |
+| Makefile | Tích hợp công cụ sinh passwd và build |
+| test-xv6.py | Kiểm thử tích hợp |
+
+UGP-42 không bổ sung syscall mới.
+
+### 13.2. Thuật toán SHA-256
+
+Thuật toán được tự triển khai bằng C và sử dụng
+chung cho host và user space của xv6.
+
+Các API được khai báo trong user/sha256.h:
+
+    void sha256_init(SHA256_CTX *ctx);
+
+    void sha256_update(SHA256_CTX *ctx,
+                       const unsigned char *data,
+                       unsigned int len);
+
+    void sha256_final(SHA256_CTX *ctx,
+                      unsigned char hash[SHA256_DIGEST_SIZE]);
+
+SHA-256 xử lý block 64 byte và tạo digest 32 byte.
+
+Công thức tính mật khẩu băm:
+
+    SHA256(salt_bytes || password_bytes)
+
+Salt được sinh trên host từ /dev/urandom với
+kích thước 16 byte cho mỗi tài khoản.
+
+### 13.3. Định dạng dữ liệu tài khoản
+
+File đầu vào trên host:
+
+    etc/passwd.in
+    name:password:uid:gid
+
+File được sinh trong quá trình build:
+
+    etc/passwd
+    name:salt$hash:uid:gid
+
+| Thành phần | Kích thước |
+|---|---:|
+| Salt | 16 byte |
+| Salt dạng hex | 32 ký tự |
+| Hash SHA-256 | 32 byte |
+| Hash dạng hex | 64 ký tự |
+| Trường salt$hash | 97 ký tự |
+
+Salt và hash được biểu diễn bằng ký tự hex chữ thường.
+
+Các hằng số trong user/pwd.h:
+
+    #define PWD_NAME_MAX 32
+    #define PWD_PASS_MAX 256
+    #define PWD_SALT_SIZE 16
+    #define PWD_HASH_SIZE 32
+    #define PWD_SALT_HEX_LEN 32
+    #define PWD_HASH_HEX_LEN 64
+    #define PWD_HASH_FIELD_LEN 97
+
+Bộ đệm pw_passwd vẫn có kích thước PWD_PASS_MAX.
+Trường này lưu salt$hash thay cho mật khẩu plaintext.
+
+### 13.4. API xác thực dùng chung
+
+Các API được khai báo trong user/pwd.h:
+
+    int pwd_authenticate(const struct passwd *user,
+                         const char *password);
+
+    int pwd_set_identity(const struct passwd *user);
+
+    int pwd_read_line(char *buf, int max);
+
+    void pwd_clear_sensitive(void *buf, unsigned int len);
+
+pwd_authenticate thực hiện:
+
+1. Kiểm tra dữ liệu đầu vào và độ dài mật khẩu.
+2. Kiểm tra trường salt$hash có đúng 97 ký tự.
+3. Kiểm tra ký tự phân cách và định dạng hex.
+4. Giải mã salt và hash.
+5. Tính SHA-256 từ salt và mật khẩu nhập vào.
+6. So sánh đầy đủ 32 byte hash.
+7. Xóa các bộ đệm trung gian chứa dữ liệu nhạy cảm.
+
+Hàm trả về 0 khi xác thực thành công và -1 khi
+xác thực thất bại.
+
+Không có cơ chế xác thực dự phòng bằng plaintext.
+
+Các hàm getpwnam, getpwuid và getpwgid tiếp tục
+được sử dụng để tra cứu tài khoản.
+
+Định dạng salt/hash được kiểm tra tại bước xác thực,
+không phải tại mọi lần tra cứu tài khoản.
+
+### 13.5. Tích hợp login
+
+Chương trình login sử dụng pwd_read_line để đọc
+tên tài khoản và mật khẩu.
+
+Sau khi tra cứu tài khoản bằng getpwnam, chương trình
+gọi pwd_authenticate để xác thực.
+
+Nếu xác thực thất bại, chương trình thông báo
+Login incorrect và cho phép nhập lại.
+
+Nếu xác thực thành công, chương trình gọi
+pwd_set_identity để thiết lập GID trước UID,
+sau đó thực thi /bin/sh.
+
+Bộ đệm mật khẩu được xóa sau khi xác thực.
+
+Khi người dùng thoát shell, init khởi chạy lại login.
+
+Login và su sử dụng chung thư viện user/pwd.c.
+
+### 13.6. Xử lý mật khẩu đầu vào
+
+pwd_read_line trả về:
+
+| Giá trị | Ý nghĩa |
+|---|---|
+| 0 | Đọc thành công dòng hợp lệ |
+| -1 | EOF hoặc lỗi đọc |
+| -2 | Dữ liệu đầu vào không hợp lệ |
+
+Tại tầng xác thực, mật khẩu có độ dài từ 1 đến
+255 byte.
+
+Mật khẩu rỗng hoặc vượt giới hạn bị từ chối.
+
+Nếu dữ liệu vượt giới hạn được chuyển đầy đủ đến
+pwd_read_line, hàm sẽ đọc bỏ đến hết dòng và trả
+về lỗi thay vì xác thực chuỗi bị cắt ngắn.
+
+Khoảng trắng được giữ nguyên.
+
+Ký tự LF kết thúc dòng và CR đứng ngay trước LF
+không được đưa vào mật khẩu.
+
+CR ở giữa dữ liệu và NUL được chuyển đến hàm đọc
+sẽ làm dòng nhập không hợp lệ.
+
+EOF trước khi kết thúc dòng không được xem là
+một mật khẩu hợp lệ.
+
+### 13.7. Tích hợp công cụ sinh passwd
+
+Makefile biên dịch tools/genpasswd.c cùng với
+user/sha256.c để tạo công cụ chạy trên host.
+
+Quá trình sinh dữ liệu:
+
+    ./tools/genpasswd etc/passwd.in etc/passwd.tmp
+    mv etc/passwd.tmp etc/passwd
+
+File tạm chỉ được thay thế thành etc/passwd khi
+công cụ sinh dữ liệu thành công.
+
+File etc/passwd được đưa vào fs.img.
+
+File etc/passwd.in và công cụ tools/genpasswd
+không được đưa vào filesystem xv6.
+
+File passwd sinh tự động, file tạm và chương trình
+genpasswd được khai báo trong .gitignore.
+
+Các bài kiểm thử trên host sử dụng dữ liệu tài khoản
+mẫu từ etc/passwd.in.
+
+### 13.8. Kết quả kiểm thử đã ghi nhận
+
+Tại commit triển khai UGP-42 (39a44d0):
+
+- Build kernel và filesystem thành công.
+- Login đúng mật khẩu được chấp nhận.
+- Login sai mật khẩu bị từ chối.
+- Su đúng mật khẩu được chấp nhận.
+- Su sai mật khẩu bị từ chối.
+- Bốn tài khoản mẫu có trường salt$hash dài 97 ký tự.
+- Không tìm thấy bốn mật khẩu mẫu bằng strings trong fs.img.
+- make test đạt 14 nhóm PASS và 0 FAIL.
+
+Các kiểm thử bổ sung của UGP-43 bao gồm vector chuẩn
+SHA-256, xử lý nhiều block và kiểm tra salt khác nhau.
+
+Phiên bản pwdtest sau UGP-43 có 29 phép kiểm tra.
+Chạy chương trình bằng lệnh:
+
+    pwdtest
+
+Không sử dụng tùy chọn --fixture của phiên bản cũ.
+
+Kết quả 14 PASS và 0 FAIL thuộc phiên bản UGP-42,
+không được dùng thay cho kết quả hồi quy cuối W07.
+
+Kết quả kiểm thử độc lập và hồi quy cuối được
+đối chiếu với báo cáo của các nhiệm vụ tương ứng.
+
+### 13.9. Minh chứng triển khai
+
+Minh chứng kiểm tra mật khẩu băm trong UGP-46:
+
+- [Mật khẩu băm](../weekly/W07/evidence/thu-ugp46-hashed-passwd.png)
+- [Demo phân quyền tích hợp](../weekly/W07/evidence/thu-ugp46-permission-demo.png)
+
+Kịch bản demo:
+
+- [Permission demo script](../weekly/W02/notes/permission-demo-script.md)
+
+Kết quả kiểm tra strings chỉ xác nhận không tìm thấy
+bốn mật khẩu mẫu trong filesystem đã kiểm tra,
+không chứng minh filesystem không chứa bất kỳ
+dữ liệu plaintext nào khác.
+
+### 13.10. Hạn chế của triển khai hiện tại
+
+- SHA-256 có salt được sử dụng cho mục đích học tập,
+  không phải thuật toán lưu trữ mật khẩu chuyên dụng.
+- Mật khẩu mẫu vẫn tồn tại trong etc/passwd.in
+  trên host và lịch sử Git.
+- Console xv6 vẫn hiển thị mật khẩu khi nhập.
+- Bộ đệm console có kích thước 128 byte.
+- Console có thể bỏ qua NUL hoặc dữ liệu khi đầy
+  bộ đệm trước khi chuyển đến chương trình user.
+- Không bảo đảm mọi mật khẩu 255 byte đều có thể
+  được nhập đầy đủ qua console.
+- Cơ chế từ chối dữ liệu vượt giới hạn chỉ bảo đảm
+  đối với dữ liệu thực sự được chuyển đến tầng đọc.
+- Công cụ host chưa kiểm tra trùng tên hoặc UID
+  giữa các tài khoản.
+- Chưa hỗ trợ đổi mật khẩu hoặc quản lý tài khoản
+  động trong xv6.
+- Không hỗ trợ tự động chuyển đổi fs.img cũ chứa
+  mật khẩu plaintext.
+
+Các giới hạn trên cần được phân biệt với mục tiêu
+thiết kế ban đầu của UGP-41.
+
+### 13.11. Kết luận
+
+UGP-42 đã triển khai cơ chế mật khẩu băm SHA-256
+có salt, thư viện xác thực dùng chung và công cụ
+sinh dữ liệu tài khoản trong quá trình build.
+
+UGP-49 cập nhật tài liệu theo mã nguồn thực tế,
+giữ nguyên các phần thiết kế ban đầu để đối chiếu
+và ghi nhận những giới hạn còn tồn tại.
+
+Các tài liệu liên quan:
+
+- [API kỹ thuật](api.md)
+- [Hướng dẫn sử dụng](usage.md)
