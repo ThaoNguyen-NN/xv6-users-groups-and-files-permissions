@@ -1,0 +1,45 @@
+qemu-system-riscv64 -machine virt -bios none -kernel kernel/kernel -m 128M -smp 3 -nographic -global virtio-mmio.force-legacy=false -drive file=fs.img,if=none,format=raw,id=x0 -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+xv6 kernel is booting
+
+hart 1 starting
+hart 2 starting
+init: starting login
+login: root
+Password: root123
+$ chmodedgetest
+=== UGP-44 CHMOD BOUNDARY TESTS ===
+
+=== CHMOD OBJECT: FILE ===
+CHMOD object=FILE case=normal_0755 input=493 Expected(ret=0 mode=0755 uid=0 gid=0) Actual(ret=0 mode=0755 uid=0 gid=0) PASS
+CHMOD object=FILE case=setuid_04755 input=2541 Expected(ret=0 mode=4755 uid=0 gid=0) Actual(ret=0 mode=4755 uid=0 gid=0) PASS
+CHMOD object=FILE case=setgid_02755 input=1517 Expected(ret=0 mode=0755 uid=0 gid=0) Actual(ret=0 mode=0755 uid=0 gid=0) PASS
+CHMOD object=FILE case=sticky_01755 input=1005 Expected(ret=0 mode=0755 uid=0 gid=0) Actual(ret=0 mode=0755 uid=0 gid=0) PASS
+CHMOD object=FILE case=all_bits_07777 input=4095 Expected(ret=0 mode=4777 uid=0 gid=0) Actual(ret=0 mode=4777 uid=0 gid=0) PASS
+CHMOD object=FILE case=outside_only_010000 input=4096 Expected(ret=0 mode=0000 uid=0 gid=0) Actual(ret=0 mode=0000 uid=0 gid=0) PASS
+CHMOD object=FILE case=outside_plus_rwx_010755 input=4589 Expected(ret=0 mode=0755 uid=0 gid=0) Actual(ret=0 mode=0755 uid=0 gid=0) PASS
+CHMOD object=FILE case=outside_plus_all_017777 input=8191 Expected(ret=0 mode=4777 uid=0 gid=0) Actual(ret=0 mode=4777 uid=0 gid=0) PASS
+CHMOD object=FILE case=raw_negative_minus1 input=-1 Expected(ret=0 mode=4777 uid=0 gid=0) Actual(ret=0 mode=4777 uid=0 gid=0) PASS
+CHMOD object=FILE case=int_max_2147483647 input=2147483647 Expected(ret=0 mode=4777 uid=0 gid=0) Actual(ret=0 mode=4777 uid=0 gid=0) PASS
+
+=== CHMOD OBJECT: DIR ===
+CHMOD object=DIR case=normal_0755 input=493 Expected(ret=0 mode=0755 uid=0 gid=0) Actual(ret=0 mode=0755 uid=0 gid=0) PASS
+CHMOD object=DIR case=setuid_04755 input=2541 Expected(ret=0 mode=4755 uid=0 gid=0) Actual(ret=0 mode=4755 uid=0 gid=0) PASS
+CHMOD object=DIR case=setgid_02755 input=1517 Expected(ret=0 mode=0755 uid=0 gid=0) Actual(ret=0 mode=0755 uid=0 gid=0) PASS
+CHMOD object=DIR case=sticky_01755 input=1005 Expected(ret=0 mode=0755 uid=0 gid=0) Actual(ret=0 mode=0755 uid=0 gid=0) PASS
+CHMOD object=DIR case=all_bits_07777 input=4095 Expected(ret=0 mode=4777 uid=0 gid=0) Actual(ret=0 mode=4777 uid=0 gid=0) PASS
+CHMOD object=DIR case=outside_only_010000 input=4096 Expected(ret=0 mode=0000 uid=0 gid=0) Actual(ret=0 mode=0000 uid=0 gid=0) PASS
+CHMOD object=DIR case=outside_plus_rwx_010755 input=4589 Expected(ret=0 mode=0755 uid=0 gid=0) Actual(ret=0 mode=0755 uid=0 gid=0) PASS
+CHMOD object=DIR case=outside_plus_all_017777 input=8191 Expected(ret=0 mode=4777 uid=0 gid=0) Actual(ret=0 mode=4777 uid=0 gid=0) PASS
+CHMOD object=DIR case=raw_negative_minus1 input=-1 Expected(ret=0 mode=4777 uid=0 gid=0) Actual(ret=0 mode=4777 uid=0 gid=0) PASS
+CHMOD object=DIR case=int_max_2147483647 input=2147483647 Expected(ret=0 mode=4777 uid=0 gid=0) Actual(ret=0 mode=4777 uid=0 gid=0) PASS
+
+=== CHMOD PERMISSION TEST ===
+CHMOD case=nonowner_high_mode Expected(ret=-1 mode=0644) Actual(child_status=0 mode=420) PASS
+
+=== UGP-44 CHMOD SUMMARY ===
+Total: 21
+Passed: 21
+Failed: 0
+UGP-44 CHMOD: ALL PASSED
+$

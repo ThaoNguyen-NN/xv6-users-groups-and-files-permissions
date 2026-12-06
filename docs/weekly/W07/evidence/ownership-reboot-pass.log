@@ -1,0 +1,62 @@
+=== FIRST BOOT: PREPARE ===
+make[1]: Entering directory '/home/anh-nld233256/xv6-users-groups-and-files-permissions'
+qemu-system-riscv64 -machine virt -bios none -kernel kernel/kernel -m 128M -smp 3 -nographic -global virtio-mmio.force-legacy=false -drive file=fs.img,if=none,format=raw,id=x0 -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+xv6 kernel is booting
+
+hart 2 starting
+hart 1 starting
+init: starting login
+login: root
+Password: root123
+$ persisttest prepare
+PASS: prepare runs as root
+PASS: create persistence test file
+PASS: write persistence test file
+PASS: close persistence test file
+PASS: create persistence test directory
+PASS: create orphan-owner test file
+PASS: write orphan-owner test file
+PASS: close orphan-owner test file
+PASS: chmod orphan-owner file to 0640
+PASS: chown orphan-owner file to 9999:9999
+PASS: orphan-owner metadata before reboot
+PASS: chmod file to 0640
+PASS: chown file to 1000:100
+PASS: chmod directory to 0750
+PASS: chown directory to 1002:200
+PASS: file metadata before hard link
+PASS: create hard link
+PASS: original file metadata after link
+PASS: hard link metadata
+PASS: unlink original file
+PASS: original pathname no longer exists
+PASS: metadata preserved after unlink
+PASS: open file with O_TRUNC
+PASS: close truncated file
+PASS: metadata preserved after truncate
+PASS: directory metadata is correct
+PASS: sync completes
+PASS: orphan-owner metadata after sync before reboot
+persisttest: PREPARE PASSED
+$
+
+=== SECOND BOOT: VERIFY ===
+make[1]: Entering directory '/home/anh-nld233256/xv6-users-groups-and-files-permissions'
+qemu-system-riscv64 -machine virt -bios none -kernel kernel/kernel -m 128M -smp 3 -nographic -global virtio-mmio.force-legacy=false -drive file=fs.img,if=none,format=raw,id=x0 -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+xv6 kernel is booting
+
+hart 2 starting
+hart 1 starting
+init: starting login
+login: root
+Password: root123
+$ persisttest verify
+PASS: verify runs as root
+PASS: original pathname remains absent
+PASS: file metadata persisted after reboot
+PASS: directory metadata is correct
+PASS: orphan-owner metadata persisted after reboot
+persisttest: VERIFY PASSED
+$

@@ -1,0 +1,34 @@
+qemu-system-riscv64 -machine virt -bios none -kernel kernel/kernel -m 128M -smp 3 -nographic -global virtio-mmio.force-legacy=false -drive file=fs.img,if=none,format=raw,id=x0 -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+xv6 kernel is booting
+
+hart 2 starting
+hart 1 starting
+init: starting login
+login: root
+Password: root123
+$ diredgetest
+=== UGP-44 DIRECTORY PERMISSION TESTS ===
+DIR mode=0500 op=CREATE Expected=DENY Actual=DENY Metadata=OK PASS
+DIR mode=0500 op=DELETE Expected=DENY Actual=DENY Metadata=OK PASS
+DIR mode=0500 op=LINK Expected=DENY Actual=DENY Metadata=OK PASS
+LINK mode=0500 nlink_before=1 nlink_after=1
+DIR mode=0300 op=CREATE Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+DIR mode=0300 op=DELETE Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+DIR mode=0300 op=LINK Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+LINK mode=0300 nlink_before=1 nlink_after=2
+DIR mode=0200 op=CREATE Expected=DENY Actual=DENY Metadata=OK PASS
+DIR mode=0200 op=DELETE Expected=DENY Actual=DENY Metadata=OK PASS
+DIR mode=0200 op=LINK Expected=DENY Actual=DENY Metadata=OK PASS
+LINK mode=0200 nlink_before=1 nlink_after=1
+DIR mode=0700 op=CREATE Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+DIR mode=0700 op=DELETE Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+DIR mode=0700 op=LINK Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+LINK mode=0700 nlink_before=1 nlink_after=2
+
+=== UGP-44 DIRECTORY SUMMARY ===
+Total: 12
+Passed: 12
+Failed: 0
+UGP-44 DIR: ALL PASSED
+$

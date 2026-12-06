@@ -345,6 +345,73 @@ def test_ugp36test():
     q.monitor("^UGP-36: ALL TESTS PASSED", timeout=30)
     q.stop()
 
+def test_edgecasetest():
+    q = QEMU.start_shell(True)
+    q.cmd("edgecasetest\n")
+
+    q.monitor(
+        r"^UGP-44 PART1: (ALL PASSED|FAILED)$",
+        progress=r"^(PASSWD|SETUID|SETGID|CHOWN|===|Total:|Passed:|Failed:)",
+        timeout=60
+    )
+
+    q.save_output()
+    passed = "UGP-44 PART1: ALL PASSED" in q.output
+    q.stop()
+
+    if not passed:
+        sys.exit(1)
+
+def test_diredgetest():
+    q = QEMU.start_shell(True)
+    q.cmd("diredgetest\n")
+
+    q.monitor(
+        r"^UGP-44 DIR: (ALL PASSED|FAILED)$",
+        progress=r"^(DIR|LINK|===|Total:|Passed:|Failed:)",
+        timeout=60
+    )
+
+    q.save_output()
+    passed = "UGP-44 DIR: ALL PASSED" in q.output
+    q.stop()
+
+    if not passed:
+        sys.exit(1)
+
+def test_pathedgetest():
+    q = QEMU.start_shell(True)
+    q.cmd("pathedgetest\n")
+
+    q.monitor(
+        r"^UGP-44 PATH: (ALL PASSED|FAILED)$",
+        progress=r"^(PATH|CWD|===|Total:|Passed:|Failed:)",
+        timeout=120
+    )
+
+    q.save_output()
+    passed = "UGP-44 PATH: ALL PASSED" in q.output
+    q.stop()
+
+    if not passed:
+        sys.exit(1)
+
+def test_chmodedgetest():
+    q = QEMU.start_shell(True)
+    q.cmd("chmodedgetest\n")
+
+    q.monitor(
+        r"^UGP-44 CHMOD: (ALL PASSED|FAILED)$",
+        progress=r"^(CHMOD|===|Total:|Passed:|Failed:)",
+        timeout=60
+    )
+
+    q.save_output()
+    passed = "UGP-44 CHMOD: ALL PASSED" in q.output
+    q.stop()
+
+    if not passed:
+        sys.exit(1)
 # login: wrong password is refused, then the right one gives alice's shell.
 def test_login():
     q = QEMU(True)
@@ -396,12 +463,21 @@ def test_chmod_chown():
 def test_persistence():
     print("Test filesystem metadata persistence after reboot")
 
+    evidence = "docs/weekly/W07/evidence/ownership-reboot-pass.log"
+
     # First boot: reset filesystem and prepare test objects.
     q = QEMU.start_shell(True)
     q.cmd("persisttest prepare\n")
     q.monitor(r"^persisttest: PREPARE (PASSED|FAILED)", timeout=30)
 
-    prepare_ok = "persisttest: PREPARE PASSED" in q.output
+    prepare_output = q.output
+    prepare_ok = "persisttest: PREPARE PASSED" in prepare_output
+
+    with open(evidence, "w") as f:
+        f.write("=== FIRST BOOT: PREPARE ===\n")
+        f.write(prepare_output)
+        f.write("\n")
+
     q.stop()
 
     if not prepare_ok:
@@ -413,7 +489,14 @@ def test_persistence():
     q.cmd("persisttest verify\n")
     q.monitor(r"^persisttest: VERIFY (PASSED|FAILED)", timeout=30)
 
-    verify_ok = "persisttest: VERIFY PASSED" in q.output
+    verify_output = q.output
+    verify_ok = "persisttest: VERIFY PASSED" in verify_output
+
+    with open(evidence, "a") as f:
+        f.write("\n=== SECOND BOOT: VERIFY ===\n")
+        f.write(verify_output)
+        f.write("\n")
+
     q.stop()
 
     if not verify_ok:

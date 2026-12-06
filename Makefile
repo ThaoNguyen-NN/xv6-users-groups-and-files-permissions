@@ -137,7 +137,7 @@ etc/passwd: etc/passwd.in tools/genpasswd
 # http://www.gnu.org/software/make/manual/html_node/Chained-Rules.html
 .PRECIOUS: %.o
 
-PWD_PROGS = $U/_login $U/_pwdtest $U/_chown $U/_whoami $U/_su
+PWD_PROGS = $U/_login $U/_pwdtest $U/_chown $U/_whoami $U/_su $U/_edgecasetest
 $(PWD_PROGS): $U/_%: $U/%.o $U/pwd.o $U/sha256.o $(ULIB)
 	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $^
 	$(OBJDUMP) -S $@ > $U/$*.asm
@@ -174,11 +174,15 @@ UPROGS=\
 	$U/_ugp23test\
 	$U/_chmod\
 	$U/_chown\
-        $U/_su\
+  $U/_su\
 	$U/_persisttest\
-        $U/_negtest\
-        $U/_ugp36test\
-        $U/_privtest\
+	$U/_negtest\
+	$U/_ugp36test\
+	$U/_edgecasetest\
+	$U/_diredgetest\
+	$U/_pathedgetest\
+	$U/_chmodedgetest\
+  $U/_privtest\
 	$U/_accesstest
 PERM_FIXTURES = $U/_perm000 $U/_perm600 $U/_perm640 $U/_perm644 $U/_perm755 $U/_perm4755
 
@@ -238,7 +242,8 @@ check-qemu-version:
 # Prints PASS/FAIL per test and a summary line. The log of each test is in
 # test-<name>.log (make clean removes it); the tail of a failing log is shown.
 TESTS_FAST = pwdtest nopasswd uidtest metatest createtest ugp23test ugp36test \
-             accesstest negtest persistence login su chmod_chown privtest
+	accesstest negtest edgecasetest diredgetest pathedgetest chmodedgetest privtest \
+	persistence login su chmod_chown
 TESTS_ALL = usertests crash $(TESTS_FAST)
 
 .PHONY: test test-quick

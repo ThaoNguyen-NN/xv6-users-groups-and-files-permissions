@@ -1,0 +1,41 @@
+qemu-system-riscv64 -machine virt -bios none -kernel kernel/kernel -m 128M -smp 3 -nographic -global virtio-mmio.force-legacy=false -drive file=fs.img,if=none,format=raw,id=x0 -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+
+xv6 kernel is booting
+
+hart 2 starting
+hart 1 starting
+init: starting login
+login: root
+Password: root123
+$ pathedgetest
+=== UGP-44 PATH AND CWD EDGE TESTS ===
+
+=== MAXPATH TESTS ===
+Valid path length: 127
+Overlong path length: 128
+PATH case=MAXPATH_VALID_127 Expected=ALLOW Actual=ALLOW PASS
+PATH case=MAXPATH_OVER_128 Expected=DENY Actual=DENY PASS
+
+=== DOT AND DOTDOT TESTS ===
+PATH case=STAT_DOT Expected=ALLOW Actual=ALLOW PASS
+PATH case=STAT_DOTDOT Expected=ALLOW Actual=ALLOW PASS
+PATH case=COMBINED_DOT_PATH Expected=ALLOW Actual=ALLOW PASS
+PATH case=CHDIR_DOT Expected=ALLOW Actual=ALLOW PASS
+PATH case=CHDIR_DOTDOT Expected=ALLOW Actual=ALLOW PASS
+PATH case=ROOT_DOTDOT_CLAMP Expected=ALLOW Actual=ALLOW PASS
+
+=== CWD PERMISSION REVOCATION TESTS ===
+CWD mode=0500 case=CREATE_WITHOUT_W Expected=DENY Actual=DENY Metadata=OK PASS
+CWD mode=0500 case=CHDIR_DOT_WITHOUT_W Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+CWD mode=0500 case=CHDIR_PARENT_WITHOUT_W Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+CWD mode=0200 case=STAT_WITHOUT_X Expected=DENY Actual=DENY Metadata=OK PASS
+CWD mode=0200 case=CHDIR_DOT_WITHOUT_X Expected=DENY Actual=DENY Metadata=OK PASS
+CWD mode=0200 case=CHDIR_PARENT_WITHOUT_X Expected=DENY Actual=DENY Metadata=OK PASS
+CWD mode=0200 case=ABSOLUTE_ROOT_WITHOUT_X Expected=ALLOW Actual=ALLOW Metadata=OK PASS
+
+=== UGP-44 PATH/CWD SUMMARY ===
+Total: 15
+Passed: 15
+Failed: 0
+UGP-44 PATH: ALL PASSED
+$
