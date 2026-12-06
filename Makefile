@@ -174,7 +174,7 @@ UPROGS=\
 	$U/_ugp23test\
 	$U/_chmod\
 	$U/_chown\
-        $U/_su\
+	$U/_su\
 	$U/_persisttest\
 	$U/_negtest\
 	$U/_ugp36test\
