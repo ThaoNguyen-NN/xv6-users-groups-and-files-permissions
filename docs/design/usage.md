@@ -112,14 +112,78 @@ qua các lần khởi động lại.
 
 ### Sử dụng lệnh `su`
 
-- `su`: chuyển sang tài khoản root (mặc định).
+Lệnh `su` dùng để chuyển sang tài khoản người dùng khác
+và khởi chạy một shell mới với danh tính của tài khoản đó.
+
+**Cú pháp:**
+
+    su [user]
+
+- `su`: chuyển sang tài khoản root mặc định.
 - `su bob`: chuyển sang tài khoản có tên `bob`.
-- Người dùng thông thường phải nhập đúng mật khẩu của tài khoản đích.
-- Root có thể chuyển sang tài khoản khác mà không cần nhập mật khẩu.
-- Nếu nhập sai mật khẩu, hệ thống từ chối chuyển tài khoản.
-- Sau khi chuyển thành công, shell mới chạy với UID và GID của tài khoản đích.
-- Sử dụng `whoami` để kiểm tra UID và GID hiện tại.
-- Nhấn `Ctrl+D` để thoát shell hiện tại và quay lại shell trước đó.
+- Nếu tài khoản đích không tồn tại, chương trình thông báo
+  `su: unknown user <user>` và kết thúc.
+
+**Cơ chế setuid của chương trình `su`:**
+
+Trong quá trình tạo filesystem, `mkfs/mkfs.c` thiết lập
+chương trình `su` với các thông tin:
+
+| Thuộc tính | Giá trị |
+|---|---:|
+| Owner UID | 0 (root) |
+| Owner GID | 0 (root) |
+| Mode | 04755 |
+
+Bit setuid (`04000`) cho phép `kexec()` chuyển UID của
+process thành UID chủ file sau khi chương trình được nạp
+ELF thành công.
+
+Khi một user thường chạy `su`, process có:
+- `uid = 0`: UID dùng để kiểm tra quyền sau khi áp dụng setuid.
+- `ruid`: vẫn giữ UID thực của người gọi.
+- `gid`: giữ GID hiện tại cho đến khi chuyển tài khoản.
+
+**Quy trình chuyển tài khoản:**
+
+1. `su` tra cứu tài khoản đích bằng `getpwnam()`.
+2. Chương trình lấy Real UID thông qua `getruid()`.
+3. Nếu `ruid` khác 0, người dùng phải nhập mật khẩu
+   của tài khoản đích.
+4. Nếu `ruid = 0`, chương trình bỏ qua bước xác thực.
+5. Sau khi xác thực thành công, `pwd_set_identity()`
+   chuyển danh tính tài khoản đích:
+   - Gọi `setgid()` để thay đổi GID.
+   - Gọi `setuid()` để thay đổi UID và RUID.
+6. Chương trình gọi `exec("/bin/sh", ...)` để khởi chạy
+   shell với danh tính mới.
+
+Nếu xác thực thất bại, chương trình thông báo
+`su: Authentication failed` và không chuyển tài khoản.
+
+Nếu không thể chuyển UID/GID hoặc khởi chạy shell,
+chương trình thông báo lỗi và kết thúc.
+
+**Ví dụ chuyển sang tài khoản bob:**
+
+    $ su bob
+    Password:
+    $ whoami
+    bob (uid=1002 gid=200)
+    $ id
+    uid=1002 gid=200 ruid=1002
+
+**Chuyển tài khoản khi người gọi là root:**
+
+    $ su bob
+    $ whoami
+    bob (uid=1002 gid=200)
+
+Root có `ruid = 0` nên không phải nhập mật khẩu
+của tài khoản đích.
+
+Dùng `Ctrl+D` để thoát shell hiện tại và quay lại
+shell trước đó.
 
 ### chmod
 chmod <mode> <file>...

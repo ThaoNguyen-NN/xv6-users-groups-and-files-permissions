@@ -25,19 +25,21 @@ Các chức năng chính bao gồm:
 
 ### 2.1. Process Identity
 
-Mở rộng `struct proc` trong `kernel/proc.h` bằng hai trường:
+Mở rộng `struct proc` trong `kernel/proc.h` bằng ba trường:
 
 ```c
-uint uid;
-uint gid;
+uint uid;   // Effective UID, dùng kiểm tra quyền
+uint gid;   // Primary GID
+uint ruid;  // Real UID, UID thực của người gọi
 ```
 
-Mỗi process có một cặp định danh UID/GID. Process đầu tiên được khởi tạo với `uid = 0`, `gid = 0` (Root).
-
-- `allocproc()`: khởi tạo UID/GID mặc định bằng 0.
-- `kfork()`: tiến trình con kế thừa UID/GID từ tiến trình cha.
-- `kexec()`: giữ nguyên UID/GID hiện tại.
-
+Mỗi process có ba trường định danh:
+- allocproc() khởi tạo uid = 0, gid = 0, ruid = 0.
+- kfork() kế thừa cả ba trường từ process cha.
+- exec() thông thường giữ nguyên các trường định danh.
+- Khi chạy executable có bit setuid 04000, kexec() cập nhật uid thành UID chủ file sau khi nạp ELF thành công; ruid và gid giữ nguyên.
+- setuid() chỉ cho process có uid = 0 gọi; khi thành công, cập nhật cả uid và ruid.
+- setgid() chỉ cho process có uid = 0 gọi và chỉ cập nhật gid.
 Thiết kế hiện tại sử dụng một GID chính cho mỗi process, chưa hỗ trợ supplementary groups.
 
 ### 2.2. File Metadata
@@ -68,11 +70,24 @@ struct dinode {
 };
 ```
 
-Với `BSIZE = 1024`, mỗi block chứa:
+Với `BSIZE = 1024`, số inode trong mỗi block được xác định
+bằng macro `IPB`:
 
-`IPB = 1024 / 128 = 8 inode`
+`IPB = BSIZE / sizeof(struct dinode) = 1024 / 128 = 8 inode`
 
-Thay đổi này làm tăng số block dành cho inode trong filesystem. Các hàm `ialloc()`, `ilock()`, `iupdate()` và `stati()` phải đồng bộ đầy đủ metadata giữa đĩa, bộ nhớ và `struct stat`.
+So với cấu trúc `dinode` 64 byte ban đầu của xv6, số inode
+mỗi block giảm từ 16 xuống 8. Do đó, filesystem cần nhiều
+block hơn để lưu cùng số lượng inode.
+
+Các hàm trong `kernel/fs.c` đảm nhiệm việc quản lý và
+đồng bộ metadata:
+
+- `ialloc()`: cấp phát inode mới.
+- `ilock()`: đọc metadata từ `dinode` trên đĩa vào
+  `struct inode` trong bộ nhớ.
+- `iupdate()`: ghi metadata từ `struct inode` xuống đĩa.
+- `stati()`: sao chép metadata từ inode vào `struct stat`
+  để cung cấp cho chương trình user space.
 
 ### 2.3. User and Group Database
 
@@ -97,7 +112,8 @@ Trong user space, `user/pwd.c` cung cấp các hàm `getpwnam()`, `getpwuid()` v
 
 ### 2.4. Permission Model
 
-Quyền truy cập được biểu diễn bằng 9 bit theo chuẩn Unix:
+Quyền truy cập thông thường được biểu diễn bằng 9 bit
+theo mô hình Unix DAC (Discretionary Access Control):
 
 | Permission | Giá trị | Ý nghĩa |
 |---|---:|---|
@@ -106,18 +122,48 @@ Quyền truy cập được biểu diễn bằng 9 bit theo chuẩn Unix:
 | Execute (x) | 1 | Thực thi tệp hoặc tìm kiếm thư mục |
 
 Ví dụ:
+
 - `0600`: Chỉ Owner được đọc và ghi.
 - `0644`: Owner được đọc và ghi; Group và Others chỉ được đọc.
 - `0755`: Owner có đầy đủ quyền; Group và Others được đọc, thực thi.
 
-Hàm `check_permission()` trong `kernel/perm.c` nhận metadata của inode, UID/GID của process và quyền được yêu cầu. Thuật toán lựa chọn lớp quyền theo thứ tự:
+Hàm `check_permission()` trong `kernel/perm.c` nhận
+`mode`, UID/GID của file, UID/GID của process và quyền
+được yêu cầu (`requested`).
 
-1. Root: được bỏ qua kiểm tra DAC thông thường; riêng Execute vẫn yêu cầu có ít nhất một bit thực thi.
-2. Owner: UID của process trùng UID của tệp.
-3. Group: GID của process trùng GID của tệp.
-4. Others: các trường hợp còn lại.
+Các hằng quyền được định nghĩa trong `kernel/perm.h`:
 
-Chỉ khi toàn bộ quyền được yêu cầu đều được đáp ứng, thao tác mới được ALLOW.
+- `PERM_READ = 4`
+- `PERM_WRITE = 2`
+- `PERM_EXEC = 1`
+
+Thuật toán kiểm tra quyền:
+
+1. Từ chối nếu `requested` bằng 0 hoặc chứa bit quyền
+   không hợp lệ (nằm ngoài 3 bit Read, Write, Execute).
+2. Chỉ sử dụng 9 bit quyền thông thường (`mode & 0777`).
+3. Xác định quyền theo lớp Owner, Group hoặc Others:
+   - Owner: UID của process trùng UID của file.
+   - Group: nếu không phải Owner và GID của process
+     trùng GID của file.
+   - Others: các trường hợp còn lại.
+4. Chỉ ALLOW khi tất cả các bit quyền được yêu cầu
+   đều có trong lớp quyền tương ứng.
+
+**Ngoại lệ đối với Root (UID = 0):**
+
+- Với file thông thường, Root được bỏ qua kiểm tra
+  quyền Read và Write.
+- Khi yêu cầu Execute, file vẫn phải có ít nhất
+  một bit Execute trong `0111`.
+- Với thư mục, Root được phép Search, Create và Delete
+  bất kể các bit quyền của thư mục.
+- Ngoại lệ quyền thư mục được xử lý qua
+  `has_permission()` và `dir_permission()` trong
+  `kernel/sysfile.c`.
+
+Chỉ khi đáp ứng chính sách tương ứng, thao tác mới được
+ALLOW (trả về 1); nếu không, kết quả là DENY (trả về 0).
 
 ## 3. Files Touched
 
@@ -169,6 +215,7 @@ Các syscall được thiết kế theo bảng sau:
 | `setgid(gid)` | 26 | Thay đổi GID | Chỉ Root |
 | `chmod(path, mode)` | 27 | Thay đổi quyền tệp | Owner hoặc Root |
 | `chown(path, uid, gid)` | 28 | Thay đổi chủ sở hữu | Chỉ Root |
+| `getruid()` | 29 | Lấy Read UID hiện tại | Mọi process |
 
 Bốn syscall đầu đã được triển khai và đăng ký trong hệ thống. `chmod()` và `chown()` là các syscall được đặc tả cho phần mở rộng tiếp theo, chưa có trong bảng syscall hiện tại.
 
