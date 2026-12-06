@@ -85,66 +85,172 @@ Kết quả kiểm thử đã xác nhận:
 Định dạng in: mỗi ca một dòng `PASS: <nội dung>` hoặc `FAIL: <nội dung>`, dòng cuối `<tên test>: ALL PASSED` hoặc `<tên test>: FAILED`.
 
 - [x] Nguyên: `uidtest` kiểm tra `getuid/getgid/setuid/setgid` và việc kế thừa qua `fork/exec` (`user/uidtest.c`).
-- [ ] Thư: `pwdtest` kiểm tra tra cứu user/group.
+- [x] Thư: `pwdtest` kiểm tra tra cứu user/group.
   - Cần: `user/pwd.c` (`getpwnam`, `getpwuid`) và `/etc/passwd` có trong `fs.img`.
   - Đạt khi: `root` cho uid 0 gid 0; `alice` cho 1000/100; `carol` cho 1001/100 (cùng gid với alice); `bob` cho 1002/200; tên không tồn tại và uid không tồn tại (ví dụ 9999) đều báo không tìm thấy; `getpwuid(1000)` trả về `alice`; dòng passwd dài vẫn đọc đúng khi bị cắt giữa hai lần `read`.
 - [x] Đức Anh: `metatest` kiểm tra `mode/uid/gid` của file qua `stat`.
   - Cần: `struct stat` có `mode/uid/gid` và `stati()` sao chép các trường này.
   - Đạt khi (theo thiết kế UGP-12): file do mkfs tạo (`/README`) có mode 0644, uid 0, gid 0, còn chương trình (`/init`) có mode 0755; file mới do root tạo có mode 0644, thư mục mới 0755; `console` 0666; file tạo bởi process uid 1000 gid 100 mang đúng uid/gid đó; các giá trị còn nguyên sau khi khởi động lại qemu mà không dựng lại `fs.img`.
 
-## User lookup API (UGP-18)
+## User lookup API (UGP-18, UGP-42)
 
-### Dữ liệu /etc/passwd
+### 1. Dữ liệu tài khoản
 
-Định dạng mỗi dòng        name:password:uid:gid
+File nguồn `etc/passwd.in` trên host có định dạng:
+
+    name:password:uid:gid
+
+Trong quá trình build, công cụ genpasswd sinh file
+`etc/passwd` để đưa vào filesystem xv6 với định dạng:
+
+    name:salt$hash:uid:gid
+
+- Salt gồm 16 byte, biểu diễn bằng 32 ký tự hex chữ thường.
+- Hash SHA-256 gồm 32 byte, biểu diễn bằng 64 ký tự hex chữ thường.
+- Trường salt$hash có đúng 97 ký tự.
+- Công thức: SHA256(salt_bytes || password_bytes).
+- Không hỗ trợ xác thực bằng mật khẩu plaintext.
 
 Tài khoản mẫu:
-- root: UID 0, GID 0
-- alice: UID 1000, GID 100
-- carol: UID 1001, GID 100
-- bob: UID 1002, GID 200
 
-### Các hàm
+| Tài khoản | UID | GID |
+|---|---:|---:|
+| root | 0 | 0 |
+| alice | 1000 | 100 |
+| carol | 1001 | 100 |
+| bob | 1002 | 200 |
 
-1. getpwnam(const char *name)
-   - Tìm user theo tên.
-   - Trả về con trỏ struct passwd nếu tìm thấy.
-   - Trả NULL nếu không tìm thấy hoặc không đọc được file.
+### 2. Cấu trúc và hằng số
 
-2. getpwuid(int uid)
-   - Tìm user theo UID.
-   - Trả về con trỏ struct passwd nếu tìm thấy.
-   - Trả NULL nếu không tìm thấy hoặc lỗi.
+Khai báo trong `user/pwd.h`:
 
-3. getpwgid(int gid)
-   - Tìm user đầu tiên có GID tương ứng.
-   - Trả về NULL nếu không tìm thấy hoặc lỗi.
+    #define PWD_NAME_MAX 32
+    #define PWD_PASS_MAX 256
+    #define PWD_SALT_SIZE 16
+    #define PWD_HASH_SIZE 32
+    #define PWD_SALT_HEX_LEN 32
+    #define PWD_HASH_HEX_LEN 64
+    #define PWD_HASH_FIELD_LEN 97
 
-### Xử lý dữ liệu
+    struct passwd {
+      char pw_name[PWD_NAME_MAX];
+      char pw_passwd[PWD_PASS_MAX];
+      int pw_uid;
+      int pw_gid;
+    };
 
-- Đọc file bằng open(), read(), close().
-- Ghép dữ liệu qua nhiều lần read().
-- Phân tích các trường name, password, uid, gid.
-- Bỏ qua dòng sai định dạng.
-- Kiểm tra UID/GID là số nguyên hợp lệ.
-- Giới hạn độ dài dòng bằng bộ đệm.
+Trường pw_passwd lưu salt và hash, không lưu mật khẩu
+plaintext của tài khoản.
 
-Kết quả tra cứu dùng vùng nhớ static,
-có thể bị ghi đè bởi lần tra cứu thành công tiếp theo.
+### 3. API tra cứu tài khoản
 
-### Kiểm thử
+| API | Chức năng |
+|---|---|
+| getpwnam(const char *name) | Tìm tài khoản theo tên |
+| getpwuid(int uid) | Tìm tài khoản theo UID |
+| getpwgid(int gid) | Tìm tài khoản đầu tiên có GID tương ứng |
 
-Chương trình: user/pwdtest.c
-Lệnh: pwdtest --fixture
+Các hàm trả về con trỏ struct passwd nếu tìm thấy,
+hoặc NULL nếu không tìm thấy hay xảy ra lỗi.
 
-Kết quả ngày 07/11/2026:
-- 10 tests passed
-- 0 tests failed
-- pwdtest: ALL PASSED
+Dữ liệu được đọc bằng open(), read(), close().
+Các dòng dài được ghép qua nhiều lần đọc.
+Bản ghi sai cấu trúc hoặc UID/GID không hợp lệ bị bỏ qua.
+Định dạng salt và hash được kiểm tra tại bước xác thực.
 
-Ghi chú:
-Kiểm thử sử dụng dữ liệu fixture tạm.
-Kiểm thử tích hợp với /etc/passwd trong fs.img sẽ thực hiện sau khi hoàn thành UGP-19.
+Kết quả tra cứu sử dụng vùng nhớ static, có thể bị ghi đè
+bởi lần tra cứu thành công tiếp theo.
+
+### 4. API xác thực và xử lý đầu vào
+
+Khai báo trong `user/pwd.h`:
+
+    int pwd_authenticate(const struct passwd *user,
+                         const char *password);
+
+    int pwd_set_identity(const struct passwd *user);
+
+    int pwd_read_line(char *buf, int max);
+
+    void pwd_clear_sensitive(void *buf, unsigned int len);
+
+- pwd_authenticate: trả về 0 nếu xác thực thành công,
+  -1 nếu thất bại. Kiểm tra độ dài và định dạng salt/hash,
+  tính SHA-256 và so sánh đầy đủ 32 byte hash.
+- pwd_set_identity: đổi GID trước, sau đó đổi UID.
+  Trả về 0 nếu thành công, -1 nếu xảy ra lỗi.
+- pwd_read_line: trả về 0 nếu đọc được dòng hợp lệ,
+  -1 khi EOF hoặc lỗi đọc, -2 khi dữ liệu không hợp lệ.
+  Dữ liệu vượt giới hạn được đọc bỏ đến hết dòng.
+- pwd_clear_sensitive: xóa nội dung bộ đệm nhạy cảm.
+
+Mật khẩu hợp lệ tại tầng xác thực dài từ 1 đến 255 byte.
+Mật khẩu rỗng hoặc vượt giới hạn bị từ chối.
+Khoảng trắng được giữ nguyên và mật khẩu phân biệt hoa thường.
+
+Giới hạn console được trình bày trong `hashed-passwords.md`.
+
+### 5. API SHA-256
+
+Khai báo trong `user/sha256.h`:
+
+    void sha256_init(SHA256_CTX *ctx);
+
+    void sha256_update(SHA256_CTX *ctx,
+                       const unsigned char *data,
+                       unsigned int len);
+
+    void sha256_final(SHA256_CTX *ctx,
+                      unsigned char hash[SHA256_DIGEST_SIZE]);
+
+SHA-256 sử dụng block 64 byte và tạo digest 32 byte.
+Mã nguồn `user/sha256.c` được dùng chung trên host và xv6.
+
+### 6. Tích hợp login
+
+Chương trình `user/login.c` sử dụng pwd_read_line
+để đọc tên tài khoản và mật khẩu, tra cứu bằng getpwnam
+và xác thực bằng pwd_authenticate.
+
+Chỉ sau khi xác thực thành công, chương trình mới gọi
+pwd_set_identity và khởi chạy /bin/sh.
+
+Nếu xác thực thất bại, chương trình thông báo
+Login incorrect và cho phép đăng nhập lại.
+
+Bộ đệm mật khẩu được xóa sau khi xác thực.
+
+Khi thoát shell, init khởi chạy lại login.
+
+Login và su sử dụng chung thư viện xác thực trong
+`user/pwd.c`. UGP-42 không bổ sung syscall mới.
+
+### 7. Kiểm thử
+
+Chương trình: `user/pwdtest.c`.
+
+Lệnh chạy trong xv6:
+
+    pwdtest
+
+Các nhóm kiểm thử gồm:
+
+- Vector chuẩn SHA-256 và xử lý nhiều block.
+- Cùng mật khẩu nhưng khác salt.
+- Tra cứu tài khoản theo tên, UID và GID.
+- Đọc trường mật khẩu băm qua nhiều lần đọc.
+- Xác thực mật khẩu đúng, sai, rỗng và vượt giới hạn.
+- Từ chối salt/hash sai định dạng và plaintext.
+
+Phiên bản hiện tại không sử dụng tùy chọn --fixture.
+
+Dòng tổng kết là pwdtest: ALL PASSED hoặc pwdtest: FAILED.
+
+Tại commit triển khai UGP-42 (39a44d0),
+make test đạt 14 nhóm PASS, 0 FAIL.
+
+Các kiểm thử bổ sung của UGP-43 được ghi nhận riêng.
+
 
 ## Permission Checking API (UGP-20)
 
