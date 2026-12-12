@@ -1,22 +1,51 @@
 ## Process identity (UGP-17)
 
-Mỗi process có `uid` và `gid` (`uint`). Process đầu tiên (`init`) là root (uid 0, gid 0).
-`fork` sao chép `uid/gid` của cha; `exec` giữ nguyên.
+Mỗi process có ba trường định danh trong `struct proc`
+(`kernel/proc.h`):
 
-| Syscall | Số | Trả về | Lỗi (-1) |
-|---|---|---|---|
-| `int getuid(void)` | 23 | uid của process | không |
-| `int getgid(void)` | 24 | gid của process | không |
-| `int setuid(int uid)` | 25 | 0 | không phải root (uid hiện tại khác 0); `uid < 0` |
-| `int setgid(int gid)` | 26 | 0 | không phải root (uid hiện tại khác 0); `gid < 0` |
-| `int chmod(const char *path, int mode)` | 27 | 0 | không tìm thấy path; không đủ quyền (không phải root hoặc chủ file) |
-| `int chown(const char *path, int uid, int gid)` | 28 | 0 | không tìm thấy path; không phải root |
- 
+| Trường | Ý nghĩa |
+|---|---|
+| `uid` | Effective UID, dùng để kiểm tra quyền |
+| `gid` | Primary GID của process |
+| `ruid` | Real UID, UID thực của người gọi |
+
+Quy tắc khởi tạo và kế thừa:
+
+- `allocproc()`: khởi tạo `uid = 0`, `gid = 0`, `ruid = 0`.
+- `kfork()`: tiến trình con kế thừa cả ba trường.
+- `exec()` thông thường giữ nguyên các trường định danh.
+- Khi thực thi file có bit setuid `04000`, `kexec()`
+  cập nhật `uid` thành UID chủ file sau khi nạp ELF thành công.
+  `ruid` và `gid` không thay đổi.
+
+### System calls
+
+| Syscall | Số | Chức năng | Điều kiện lỗi |
+|---|---:|---|---|
+| `getuid()` | 23 | Lấy UID hiện tại | Không |
+| `getgid()` | 24 | Lấy GID hiện tại | Không |
+| `setuid(uid)` | 25 | Thay UID và RUID | Không phải root hoặc UID âm |
+| `setgid(gid)` | 26 | Thay GID | Không phải root hoặc GID âm |
+| `chmod(path, mode)` | 27 | Thay quyền file | Không tìm thấy file hoặc không đủ quyền |
+| `chown(path, uid, gid)` | 28 | Thay chủ sở hữu và nhóm | UID/GID âm, không tìm thấy file hoặc không phải root |
+| `getruid()` | 29 | Lấy Real UID | Không |
+
 Quy tắc:
-- Chỉ root được gọi `setuid` và `setgid`. Việc đổi một chiều: sau khi hạ xuống user thường thì không đổi lại được.
-- Khi hạ quyền phải gọi `setgid` trước, `setuid` sau, vì sau `setuid` xuống user thường thì `setgid` bị từ chối.
 
-Chương trình: `whoami` in `uid=<n> gid=<n>` (sẽ in tên user khi có `/etc/passwd`); `uidtest` kiểm tra các quy tắc trên.
+- Chỉ process có `uid = 0` được gọi `setuid()` và `setgid()`.
+- `setuid()` khi thành công cập nhật cả `uid` và `ruid`.
+- `setgid()` chỉ cập nhật `gid`.
+- `chmod()` cho phép root hoặc chủ file thay đổi mode,
+  sử dụng mask `mode & 04777`.
+- `chown()` chỉ cho root; khi đổi chủ sở hữu, kernel xóa
+  bit setuid `04000`.
+- Khi hạ quyền, phải gọi `setgid()` trước `setuid()`,
+  vì sau khi `uid` chuyển thành user thường thì
+  `setgid()` sẽ bị từ chối.
+
+Các chương trình `whoami`, `id` và `uidtest` được sử dụng
+để kiểm tra thông tin định danh và các quy tắc trên.
+
 ## File metadata (UGP-12)
 
 ### 1. Cấu trúc dữ liệu
@@ -33,9 +62,14 @@ Các trường metadata được bổ sung vào:
 
 | Trường | Ý nghĩa |
 |---|---|
-| `mode` | Các bit quyền đọc, ghi, thực thi, biểu diễn bằng bát phân |
+| `mode` | 9 bit quyền Read/Write/Execute và bit setuid `04000`; biểu diễn bằng bát phân |
 | `uid` | ID người sở hữu file |
 | `gid` | ID nhóm sở hữu file |
+
+Bit setuid được sử dụng khi thực thi chương trình.
+`chmod()` giữ lại 9 bit quyền và bit setuid bằng mask
+`mode & 04777`. Bit setgid `02000` và sticky `01000`
+chưa được hỗ trợ.
 
 ### 3. API truy vấn metadata
 
@@ -58,8 +92,10 @@ Các trường metadata được bổ sung vào:
 | Đối tượng | Mode | UID | GID |
 |---|---:|---:|---:|
 | Thư mục | 0755 | 0 | 0 |
+| Thư mục mới tạo bởi process | 0755 | UID process | GID process |
 | File dữ liệu tạo bởi mkfs | 0644 | 0 | 0 |
-| Chương trình người dùng tạo bởi mkfs | 0755 | 0 | 0 |
+| Chương trình người dùng tạo bởi mkfs (trừ `su`) | 0755 | 0 | 0 |
+| Chương trình `su` (`/su`) | 04755 | 0 | 0 |
 | `/etc/passwd` | 0644 | 0 | 0 |
 | Thiết bị console | 0666 | 0 | 0 |
 | File mới tạo bởi process | 0644 | UID process | GID process |
